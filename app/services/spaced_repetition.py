@@ -24,13 +24,43 @@ class SpacedRepetitionEngine:
         self.stability_growth_factor = stability_growth_factor
         self.retention_threshold = retention_threshold
 
+    def calculate_difficulty(self, mastery: ConceptMastery) -> float:
+        """
+        Estimate concept difficulty D in [0.1, 1.0] (FSRS-inspired).
+        Higher error ratios and active cognitive misconceptions raise D,
+        slowing stability growth and prioritizing review.
+        """
+        attempts = max(1, mastery.attempts_count)
+        failures = max(0, attempts - max(0, mastery.success_count))
+        error_rate = failures / attempts if mastery.attempts_count > 0 else 0.0
+        misc_burden = min(0.45, 0.15 * len(mastery.active_misconceptions or []))
+        difficulty = 0.25 + (0.50 * error_rate) + misc_burden
+        return round(max(0.1, min(1.0, difficulty)), 4)
+
     def calculate_stability(self, mastery: ConceptMastery) -> float:
         """
-        Memory stability S in days: How long retention remains high.
-        Grows with each successful practice attempt.
+        DSR Memory Stability S in days: How long retention remains high.
+        Grows super-linearly with consistent clean recalls and contracts
+        when active misconceptions or high error rates indicate elevated difficulty.
         """
         successes = max(0, mastery.success_count)
-        return self.base_stability_days * (1.0 + self.stability_growth_factor * successes)
+        streak_bonus = 0.12 * max(0, successes - 2)
+        difficulty = self.calculate_difficulty(mastery)
+        # Difficulty penalty scales smoothly from 1.0 (low D <= 0.3) down to 0.55 (high D = 1.0)
+        difficulty_factor = max(0.55, 1.0 - 0.65 * max(0.0, difficulty - 0.30))
+        raw_stability = self.base_stability_days * (
+            1.0 + self.stability_growth_factor * successes + streak_bonus
+        )
+        return round(raw_stability * difficulty_factor, 4)
+
+    def optimal_review_interval(
+        self, mastery: ConceptMastery, desired_retention: Optional[float] = None
+    ) -> float:
+        """Return target interval in days until retrievability drops to desired_retention."""
+        target = desired_retention or self.retention_threshold
+        target = max(0.50, min(0.98, target))
+        stability = self.calculate_stability(mastery)
+        return round(max(0.25, -stability * math.log(target)), 2)
 
     def calculate_decayed_mastery(
         self,

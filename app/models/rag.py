@@ -82,6 +82,9 @@ class ScoredChunk(BaseModel):
         description="Combined score: similarity_score * chunk.reliability_score"
     )
     retrieval_method: Literal["dense_vector", "hybrid", "lexical"] = "dense_vector"
+    dense_score: float = Field(default=0.0, description="Normalized dense cosine similarity")
+    bm25_score: float = Field(default=0.0, description="BM25 lexical relevance score")
+    rrf_score: float = Field(default=0.0, description="Reciprocal Rank Fusion combined score")
 
 
 class RetrievalQuery(BaseModel):

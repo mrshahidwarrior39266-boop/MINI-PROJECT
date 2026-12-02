@@ -69,9 +69,14 @@ class CurriculumPlanner:
         frontier = self.graph.calculate_frontier(mastery_map, self.mastery_threshold)
 
         # 1. Target bucket item counts
-        target_rev = max(1, round(target_total_items * 0.30))
-        target_syn = max(1, round(target_total_items * 0.10))
-        target_fro = target_total_items - target_rev - target_syn
+        if target_total_items <= 1:
+            target_rev, target_syn, target_fro = 0, 0, target_total_items
+        elif target_total_items == 2:
+            target_rev, target_syn, target_fro = 0, 1, 1
+        else:
+            target_rev = max(1, round(target_total_items * 0.30))
+            target_syn = max(1, round(target_total_items * 0.10))
+            target_fro = max(0, target_total_items - target_rev - target_syn)
 
         review_items: List[PlannedExercise] = []
         frontier_items: List[PlannedExercise] = []
@@ -283,23 +288,24 @@ class CurriculumPlanner:
             if knows_any or not review_candidates:
                 candidate_challenges.append(ch)
 
-        chosen_challenge = (
-            candidate_challenges[0] if candidate_challenges else self.synthesis_challenges[0]
-        )
+        if target_syn > 0 and self.synthesis_challenges:
+            chosen_challenge = (
+                candidate_challenges[0] if candidate_challenges else self.synthesis_challenges[0]
+            )
 
-        syn_ex = PlannedExercise(
-            item_index=item_idx,
-            bucket="SYNTHESIS",
-            concept_id="synthesis",
-            concept_title=f"Synthesis: {chosen_challenge.title}",
-            exercise_prompt=chosen_challenge.prompt,
-            hint=chosen_challenge.hint,
-            canonical_answer=chosen_challenge.canonical_answer,
-            estimated_minutes=5,
-            rationale=f"Multi-concept synthesis problem integrating: {', '.join(chosen_challenge.required_concept_ids)}.",
-        )
-        synthesis_items.append(syn_ex)
-        item_idx += 1
+            syn_ex = PlannedExercise(
+                item_index=item_idx,
+                bucket="SYNTHESIS",
+                concept_id="synthesis",
+                concept_title=f"Synthesis: {chosen_challenge.title}",
+                exercise_prompt=chosen_challenge.prompt,
+                hint=chosen_challenge.hint,
+                canonical_answer=chosen_challenge.canonical_answer,
+                estimated_minutes=5,
+                rationale=f"Multi-concept synthesis problem integrating: {', '.join(chosen_challenge.required_concept_ids)}.",
+            )
+            synthesis_items.append(syn_ex)
+            item_idx += 1
 
         # All scheduled items in order: Review first, then Frontier, then Synthesis capstone
         all_items: List[PlannedExercise] = review_items + frontier_items + synthesis_items

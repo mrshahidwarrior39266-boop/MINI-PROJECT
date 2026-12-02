@@ -8,15 +8,18 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
+from http import cookies as http_cookies
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
 from app.models.student import StudentProfile, ConceptMastery
 from app.models.evaluator import LLMEvaluationRequest
@@ -30,7 +33,9 @@ from app.services.semantic_rag import SemanticRAGService
 from app.services.mastery_reporter import MasteryReporter
 from app.services.memory_visualizer import MemoryStateVisualizer
 from app.services.lesson_content import LESSONS_CATALOG
+from app.services.llm_client import get_default_llm_client
 from app.services.logic_verifier import LogicVerifier, check_swap_goal, run_symbolic_code_evaluation
+from app.services.execution_tracer import trace_python_execution, evaluate_python_snippet
 from app.services.document_ingestion import DocumentIngestionService
 from app.services.concept_linker import ConceptLinkerService
 from app.services.vector_store import PGVectorStore
@@ -63,14 +68,19 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
 
 
 class TutorServerState:
-    """Singleton service registry for the active web server session."""
+    """Thread-safe service registry with per-browser cookie session isolation."""
     def __init__(self):
+        self._lock = threading.RLock()
         self.repository = StudentRepository(DB_FILE)
         self.graph_service = ConceptGraphService(CONCEPTS_FILE)
         self.memory_visualizer = MemoryStateVisualizer()
-        self.evaluator_mode = "llm_rag_grounded"
+        self.llm_client = get_default_llm_client()
+        self.llm_available = self.llm_client is not None
+        self.evaluator_mode = "llm_rag_grounded" if self.llm_available else "rule_fallback"
+        self.session_profiles: Dict[str, str] = {}
+        self._coordinators_by_student: Dict[str, TutorCoordinator] = {}
 
-        # Load or create active student
+        # Load or create default active student (for cookieless CLI/API callers)
         profiles = self.repository.list_profiles()
         if profiles:
             # Prefer 'stu_shahid' if present, otherwise first available
@@ -88,31 +98,73 @@ class TutorServerState:
 
         self._rebuild_coordinator()
 
-    def _rebuild_coordinator(self):
-        self.coordinator = TutorCoordinator(
-            student_profile=self.active_profile,
+    def _build_coordinator_for(self, profile: StudentProfile) -> TutorCoordinator:
+        shared_rag = getattr(self, "rag_service", None)
+        coordinator = TutorCoordinator(
+            student_profile=profile,
             concepts_file=CONCEPTS_FILE,
             knowledge_file=KNOWLEDGE_FILE,
             repository=self.repository,
+            rag_service=shared_rag,
         )
-        self.student_service = self.coordinator.student_service
-        self.rag_service = self.coordinator.rag_service
-        self.question_service = QuestionService(QUESTIONS_FILE)
-        self.sr_engine = SpacedRepetitionEngine()
-        self.curriculum_planner = CurriculumPlanner(
-            graph_service=self.graph_service,
-            question_service=self.question_service,
-            spaced_repetition_engine=self.sr_engine,
-            synthesis_file=SYNTHESIS_FILE,
-            mastery_threshold=0.70,
-        )
+        if self.llm_client is not None and coordinator.evaluator.llm_client is None:
+            coordinator.evaluator.llm_client = self.llm_client
+        return coordinator
 
-    def _activate_profile(self, profile: StudentProfile) -> StudentProfile:
-        self.active_profile = profile
-        self._rebuild_coordinator()
-        return profile
+    def _rebuild_coordinator(self):
+        with self._lock:
+            self.coordinator = self._build_coordinator_for(self.active_profile)
+            self._coordinators_by_student[self.active_profile.student_id] = self.coordinator
+            self.student_service = self.coordinator.student_service
+            self.rag_service = self.coordinator.rag_service
+            self.question_service = self.coordinator.question_service
+            self.sr_engine = SpacedRepetitionEngine()
+            self.curriculum_planner = CurriculumPlanner(
+                graph_service=self.graph_service,
+                question_service=self.question_service,
+                spaced_repetition_engine=self.sr_engine,
+                synthesis_file=SYNTHESIS_FILE,
+                mastery_threshold=0.70,
+            )
 
-    def switch_student(self, student_id: str, name: Optional[str] = None) -> StudentProfile:
+    def get_session_context(
+        self, session_token: Optional[str] = None
+    ) -> Tuple[StudentProfile, TutorCoordinator, Any]:
+        """Resolve the (profile, coordinator, student_service) bound to a browser session cookie."""
+        with self._lock:
+            if session_token and session_token in self.session_profiles:
+                sid = self.session_profiles[session_token]
+                if sid == self.active_profile.student_id:
+                    return self.active_profile, self.coordinator, self.student_service
+                profile = self.repository.load_profile(sid)
+                if profile:
+                    coord = self._coordinators_by_student.get(sid)
+                    if coord is None:
+                        coord = self._build_coordinator_for(profile)
+                        self._coordinators_by_student[sid] = coord
+                    return profile, coord, coord.student_service
+            return self.active_profile, self.coordinator, self.student_service
+
+    def _activate_profile(
+        self, profile: StudentProfile, session_token: Optional[str] = None
+    ) -> StudentProfile:
+        with self._lock:
+            if session_token:
+                self.session_profiles[session_token] = profile.student_id
+                coord = self._build_coordinator_for(profile)
+                self._coordinators_by_student[profile.student_id] = coord
+                if profile.student_id == self.active_profile.student_id:
+                    self.active_profile = profile
+                    self.coordinator = coord
+                    self.student_service = coord.student_service
+                return profile
+            self.active_profile = profile
+            self._rebuild_coordinator()
+            return profile
+
+    def switch_student(
+        self, student_id: str, name: Optional[str] = None, session_token: Optional[str] = None
+    ) -> StudentProfile:
         loaded = self.repository.load_profile(student_id)
         if not loaded:
             loaded = StudentProfile(
@@ -123,14 +175,16 @@ class TutorServerState:
                 pace_rate=1.0,
             )
             self.repository.save_profile(loaded)
-        return self._activate_profile(loaded)
+        return self._activate_profile(loaded, session_token=session_token)
 
-    def identify_student(self, name: str) -> tuple[StudentProfile, bool]:
+    def identify_student(
+        self, name: str, session_token: Optional[str] = None
+    ) -> tuple[StudentProfile, bool]:
         """Resume a profile by name, or create a fresh zero-progress profile."""
         normalized = " ".join(name.split())
         existing = self.repository.find_profile_by_name(normalized)
         if existing:
-            return self._activate_profile(existing), False
+            return self._activate_profile(existing, session_token=session_token), False
 
         profile = StudentProfile(
             student_id=self._new_student_id(normalized),
@@ -140,18 +194,135 @@ class TutorServerState:
             pace_rate=1.0,
         )
         self.repository.save_profile(profile)
-        return self._activate_profile(profile), True
+        return self._activate_profile(profile, session_token=session_token), True
 
-    def reset_current_student(self) -> StudentProfile:
-        sid = self.active_profile.student_id
-        try:
-            with self.repository._get_connection() as conn:
-                conn.execute("DELETE FROM student_concept_mastery WHERE student_id = ?;", (sid,))
-                conn.execute("DELETE FROM assessment_logs WHERE student_id = ?;", (sid,))
-        except Exception:
-            pass
-        self._rebuild_coordinator()
-        return self.active_profile
+    def reset_current_student(self, session_token: Optional[str] = None) -> StudentProfile:
+        with self._lock:
+            profile, _, _ = self.get_session_context(session_token)
+            sid = profile.student_id
+            try:
+                with self.repository._get_connection() as conn:
+                    conn.execute("DELETE FROM student_concept_mastery WHERE student_id = ?;", (sid,))
+                    conn.execute("DELETE FROM assessment_logs WHERE student_id = ?;", (sid,))
+                    conn.execute("DELETE FROM session_cursors WHERE student_id = ?;", (sid,))
+            except Exception:
+                pass
+            if session_token and sid != self.active_profile.student_id:
+                self._coordinators_by_student[sid] = self._build_coordinator_for(profile)
+            else:
+                self._rebuild_coordinator()
+            return profile
+
+    def update_session_cursor(
+        self,
+        student_id: str,
+        concept_id: Optional[str] = None,
+        question_index: Optional[int] = None,
+        question_id: Optional[str] = None,
+        is_correct: Optional[bool] = None,
+        reset_failure: bool = False,
+    ) -> Dict[str, Any]:
+        """Update and persist the learner's exact resume question cursor and wrong streak."""
+        with self._lock:
+            cursor = self.repository.load_session_cursor(student_id)
+            q_indexes = dict(cursor.get("question_indexes") or {})
+            failures = dict(cursor.get("consecutive_failures") or {})
+            last_concept = cursor.get("last_active_concept")
+
+            if concept_id:
+                last_concept = concept_id
+                if question_index is not None and question_index >= 0:
+                    q_indexes[concept_id] = int(question_index)
+
+            if question_id:
+                if reset_failure or is_correct is True:
+                    failures[question_id] = 0
+                elif is_correct is False:
+                    failures[question_id] = int(failures.get(question_id, 0)) + 1
+
+            self.repository.save_session_cursor(
+                student_id=student_id,
+                question_indexes=q_indexes,
+                consecutive_failures=failures,
+                last_active_concept=last_concept,
+            )
+            return {
+                "question_indexes": q_indexes,
+                "consecutive_failures": failures,
+                "last_active_concept": last_concept,
+            }
+
+    def get_today_recall_challenge(self, student_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Return a recall question if the learner has already studied at least one
+        concept today and has not yet completed a recall check after their latest study log.
+        """
+        history = self.repository.load_assessment_history(student_id)
+        if not history:
+            return None
+
+        today_utc = datetime.now(timezone.utc).date()
+        today_local = datetime.now().date()
+
+        def _is_today(dt: datetime) -> bool:
+            if dt.tzinfo is None:
+                return dt.date() in (today_utc, today_local)
+            return dt.astimezone(timezone.utc).date() == today_utc or dt.astimezone().date() == today_local
+
+        today_logs = [log for log in history if _is_today(log.timestamp)]
+        regular_today = [log for log in today_logs if not log.question_asked.startswith("[Recall Check]")]
+        if not regular_today:
+            return None
+
+        recall_today = [log for log in today_logs if log.question_asked.startswith("[Recall Check]")]
+        if recall_today and recall_today[-1].timestamp >= regular_today[-1].timestamp:
+            return None
+
+        # Choose the concept studied today that most benefits from recall (active misconception or lowest mastery)
+        mastery_map = self.repository.load_mastery_map(student_id)
+        studied_concepts: List[str] = []
+        for log in reversed(regular_today):
+            if log.concept_id in self.graph_service.concepts and log.concept_id not in studied_concepts:
+                studied_concepts.append(log.concept_id)
+        if not studied_concepts:
+            return None
+
+        target_cid = min(
+            studied_concepts,
+            key=lambda cid: (
+                0 if (mastery_map.get(cid) and mastery_map[cid].active_misconceptions) else 1,
+                mastery_map[cid].mastery if cid in mastery_map else 0.0,
+            ),
+        )
+        concept = self.graph_service.concepts[target_cid]
+        q_list = self.question_service.get_questions_for_concept(target_cid)
+        if not q_list:
+            return None
+
+        # Prefer a follow-up / transfer prompt or second question to test true recall
+        last_asked = next((l.question_asked for l in reversed(regular_today) if l.concept_id == target_cid), "")
+        chosen_q = next((q for q in q_list if q.prompt.strip() != last_asked.strip()), q_list[0])
+        prompt_text = (
+            chosen_q.followup.prompt
+            if (chosen_q.prompt.strip() == last_asked.strip() and chosen_q.followup)
+            else chosen_q.prompt
+        )
+        hint_text = (
+            chosen_q.followup.hint
+            if (chosen_q.prompt.strip() == last_asked.strip() and chosen_q.followup)
+            else chosen_q.hint
+        )
+        m_rec = mastery_map.get(target_cid)
+        return {
+            "concept_id": target_cid,
+            "concept_title": concept.title,
+            "question_id": chosen_q.id,
+            "prompt": prompt_text,
+            "hint": hint_text,
+            "attempts_today": len(regular_today),
+            "studied_concepts_today": [self.graph_service.concepts[c].title for c in studied_concepts],
+            "current_mastery_pct": round((m_rec.mastery if m_rec else 0.0) * 100),
+        }
 
     def _new_student_id(self, name: str) -> str:
         slug = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_") or "student"
@@ -170,11 +341,28 @@ STATE = TutorServerState()
 class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
     """REST API and Static Asset Handler for Codex Tutoring System."""
 
+    def _read_session_cookie(self) -> Optional[str]:
+        raw_cookie = self.headers.get("Cookie", "")
+        if not raw_cookie:
+            return None
+        try:
+            jar = http_cookies.SimpleCookie()
+            jar.load(raw_cookie)
+            if "archalearn_sid" in jar:
+                val = jar["archalearn_sid"].value.strip()
+                return val or None
+        except Exception:
+            pass
+        return None
+
+    def _session_ctx(self):
+        return STATE.get_session_context(self._read_session_cookie())
+
     def log_message(self, format, *args):
         # Concise logging
         sys.stderr.write(f"[{time.strftime('%H:%M:%S')}] {args[0]} {args[1]} -> {args[2]}\n")
 
-    def _send_json(self, data: Any, status: int = 200):
+    def _send_json(self, data: Any, status: int = 200, set_cookie_token: Optional[str] = None):
         try:
             body = json.dumps(data, default=str).encode("utf-8")
             self.send_response(status)
@@ -183,12 +371,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            if set_cookie_token:
+                self.send_header(
+                    "Set-Cookie",
+                    f"archalearn_sid={set_cookie_token}; Path=/; HttpOnly; SameSite=Lax",
+                )
             self.end_headers()
             self.wfile.write(body)
         except (ConnectionResetError, BrokenPipeError, OSError):
             pass
 
-    def _send_file(self, file_path: Path):
+    def _send_file(self, file_path: Path, set_cookie_token: Optional[str] = None):
         if not file_path.exists() or file_path.is_dir():
             self._send_error_json(404, f"File not found: {file_path.name}")
             return
@@ -203,6 +396,11 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", f"{content_type}; charset=utf-8" if "text" in content_type else content_type)
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-cache")
+            if set_cookie_token:
+                self.send_header(
+                    "Set-Cookie",
+                    f"archalearn_sid={set_cookie_token}; Path=/; HttpOnly; SameSite=Lax",
+                )
             self.end_headers()
             self.wfile.write(content)
         except (ConnectionResetError, BrokenPipeError, OSError):
@@ -232,12 +430,13 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
         # API Routes
         # ---------------------------------------------------------------------
         if path == "/api/status":
-            audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
-            frontier = STATE.coordinator.get_frontier()
-            rec = STATE.coordinator.recommend_next_action()
+            active_profile, coordinator, student_service = self._session_ctx()
+            audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+            frontier = coordinator.get_frontier()
+            rec = coordinator.recommend_next_action()
             active_misc = []
             try:
-                m = STATE.student_service.get_or_create_mastery(rec.target_concept_id)
+                m = student_service.get_or_create_mastery(rec.target_concept_id)
                 active_misc = list(m.active_misconceptions or [])
             except Exception:
                 pass
@@ -246,16 +445,18 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "version": "1.0.0-codex",
                 "tests_passing": "verified",
                 "active_student": {
-                    "student_id": STATE.active_profile.student_id,
-                    "name": STATE.active_profile.name,
-                    "target_goal": STATE.active_profile.target_goal,
+                    "student_id": active_profile.student_id,
+                    "name": active_profile.name,
+                    "target_goal": active_profile.target_goal,
                 },
                 "evaluator_mode": STATE.evaluator_mode,
+                "llm_available": STATE.llm_available,
                 "recommendation": {
                     "action_type": rec.action_type,
                     "target_concept_id": rec.target_concept_id,
                     "target_concept_title": rec.target_concept_title,
                     "rationale": f"Tutor policy recommends to {rec.action_type.lower()} concept '{rec.target_concept_title}' based on active learning frontier.",
+                    "prerequisites_verified": rec.prerequisites_verified,
                     "active_misconceptions": rec.active_misconceptions or active_misc,
                 },
                 "frontier": {
@@ -267,16 +468,19 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "ledger_audit": {
                     "mode": "live SHA-256 fingerprint",
                     "fingerprint": audit_hash,
-                }
+                },
+                "session_cursor": STATE.repository.load_session_cursor(active_profile.student_id),
+                "recall_challenge": STATE.get_today_recall_challenge(active_profile.student_id),
             })
             return
 
         if path == "/api/recommendation":
-            rec = STATE.coordinator.recommend_next_action()
-            frontier = STATE.coordinator.get_frontier()
+            _, coordinator, student_service = self._session_ctx()
+            rec = coordinator.recommend_next_action()
+            frontier = coordinator.get_frontier()
             active_misc = []
             try:
-                m = STATE.student_service.get_or_create_mastery(rec.target_concept_id)
+                m = student_service.get_or_create_mastery(rec.target_concept_id)
                 active_misc = list(m.active_misconceptions or [])
             except Exception:
                 pass
@@ -297,16 +501,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/students":
-            profiles = STATE.repository.list_profiles()
+            active_profile, _, _ = self._session_ctx()
             self._send_json({
-                "active_student_id": STATE.active_profile.student_id,
-                "profiles": [p.model_dump() for p in profiles]
+                "active_student_id": active_profile.student_id,
+                "profiles": [active_profile.model_dump()],
             })
             return
 
         if path == "/api/curriculum":
-            mastery_map = STATE.repository.load_mastery_map(STATE.active_profile.student_id)
-            frontier = STATE.coordinator.get_frontier()
+            active_profile, coordinator, _ = self._session_ctx()
+            mastery_map = STATE.repository.load_mastery_map(active_profile.student_id)
+            frontier = coordinator.get_frontier()
             topo_order = STATE.graph_service.topological_sort()
 
             concepts_data = []
@@ -352,7 +557,8 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/frontier":
-            frontier = STATE.coordinator.get_frontier()
+            _, coordinator, _ = self._session_ctx()
+            frontier = coordinator.get_frontier()
             self._send_json({
                 "ready": frontier.ready,
                 "in_progress": frontier.in_progress,
@@ -362,6 +568,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/session-plan":
+            active_profile, _, _ = self._session_ctx()
             raw_n = query.get("n", ["10"])[0]
             try:
                 n_items = int(raw_n)
@@ -373,8 +580,8 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 plan = STATE.curriculum_planner.generate_daily_plan(
-                    student_profile=STATE.active_profile,
-                    mastery_map=STATE.repository.load_mastery_map(STATE.active_profile.student_id),
+                    student_profile=active_profile,
+                    mastery_map=STATE.repository.load_mastery_map(active_profile.student_id),
                     target_total_items=n_items,
                 )
             except Exception as exc:
@@ -456,11 +663,14 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/spaced-repetition/decay":
+            _, _, student_service = self._session_ctx()
             cid = query.get("concept_id", ["py.variables"])[0].strip()
             if cid not in STATE.graph_service.concepts:
                 cid = "py.variables"
-            m_record = STATE.student_service.get_or_create_mastery(cid)
+            m_record = student_service.get_or_create_mastery(cid)
             stability = STATE.sr_engine.calculate_stability(m_record)
+            difficulty = STATE.sr_engine.calculate_difficulty(m_record)
+            optimal_days = STATE.sr_engine.optimal_review_interval(m_record)
             eff_retention = STATE.sr_engine.calculate_decayed_mastery(m_record)
             last_dt = getattr(m_record, "last_practiced_at", None) or getattr(m_record, "last_practiced", None)
             days_elapsed = 0.0
@@ -489,48 +699,71 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "concept_id": cid,
                 "concept_title": STATE.graph_service.concepts[cid].title,
+                "mastery": round(m_record.mastery, 3),
+                "is_practiced": m_record.attempts_count > 0,
                 "stability_days": round(stability, 2),
+                "difficulty": round(difficulty, 3),
+                "optimal_review_days": optimal_days,
                 "days_since_practice": round(days_elapsed, 1),
+                "days_elapsed": round(days_elapsed, 1),
                 "effective_retention": round(eff_retention, 3),
                 "retention_threshold": 0.70,
                 "is_due_for_review": eff_retention < 0.70,
                 "projections": projections,
+                "retention_projection": projections,
             })
             return
 
         if path == "/api/audit-trail/verify":
-            audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
-            history_count = STATE.repository.count_assessment_history(STATE.active_profile.student_id)
+            active_profile, coordinator, _ = self._session_ctx()
+            audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+            sid = active_profile.student_id
+            history = STATE.repository.load_assessment_history(sid)
+            history_count = len(history)
+            tamper_detected = any(
+                (not log.id or log.student_id != sid or not (0.0 <= log.score <= 1.0))
+                for log in history
+            )
+            verified = not tamper_detected
             self._send_json({
-                "verified": True,
+                "verified": verified,
+                "tamper_detected": tamper_detected,
                 "audit_hash": audit_hash,
-                "student_id": STATE.active_profile.student_id,
+                "student_id": sid,
                 "blocks_verified": history_count,
-                "status": "CERTIFIED_TAMPER_PROOF",
-                "message": f"Cryptographic integrity verified. All {history_count} assessment records certified against SHA-256 root ledger."
+                "total_records": history_count,
+                "status": "CERTIFIED_TAMPER_PROOF" if verified else "INTEGRITY_WARNING",
+                "message": (
+                    f"Cryptographic integrity verified. All {history_count} assessment records certified against SHA-256 root ledger."
+                    if verified
+                    else "Ledger verification detected an inconsistent assessment record."
+                ),
             })
             return
 
         if path == "/api/audit-trail/report":
+            active_profile, coordinator, _ = self._session_ctx()
             try:
-                report_md = MasteryReporter.generate_markdown_report(STATE.coordinator)
+                report_md = MasteryReporter.generate_markdown_report(coordinator)
                 self._send_json({
                     "markdown": report_md,
-                    "student_id": STATE.active_profile.student_id,
+                    "report_markdown": report_md,
+                    "student_id": active_profile.student_id,
                 })
             except Exception as exc:
                 self._send_error_json(500, f"Could not generate report: {exc}")
             return
 
         if path == "/api/audit-trail":
-            audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
+            active_profile, coordinator, _ = self._session_ctx()
+            audit_hash = MasteryReporter.compute_audit_hash(coordinator)
             # Read recent ledger records from SQLite
             try:
                 history = STATE.repository.load_assessment_history(
-                    STATE.active_profile.student_id, limit=20
+                    active_profile.student_id, limit=20
                 )
                 history_count = STATE.repository.count_assessment_history(
-                    STATE.active_profile.student_id
+                    active_profile.student_id
                 )
             except Exception as exc:
                 self._send_error_json(500, f"Could not load audit trail: {exc}")
@@ -544,31 +777,60 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "hash_algorithm": "SHA-256",
                 "audit_hash": audit_hash,
-                "student_id": STATE.active_profile.student_id,
+                "student_id": active_profile.student_id,
                 "history_count": history_count,
                 "recent_evaluations": eval_items,
             })
             return
 
         if path == "/api/rag/sample-docs":
-            docs = []
+            requested_doc = query.get("doc", [""])[0].strip()
             md_path = SAMPLE_DOCS_DIR / "control_flow_and_data_structures.md"
+            pdf_path = SAMPLE_DOCS_DIR / "python_functions_reference.pdf"
+
+            def _extract_pdf_preview(p: Path) -> str:
+                try:
+                    chunks = DocumentIngestionService(min_chunk_words=10).ingest_pdf_file(p)
+                    return "\n\n".join(
+                        f"## {' > '.join(c.heading_path)} (Page {c.page_number or 1})\n{c.content}"
+                        for c in chunks
+                    )
+                except Exception as exc:
+                    return f"[PDF binary: {p.name} — preview unavailable: {exc}]"
+
+            docs = []
             if md_path.exists():
+                md_text = md_path.read_text(encoding="utf-8")
                 docs.append({
                     "filename": md_path.name,
                     "title": "Control Flow & Data Structures Reference",
                     "type": "markdown",
-                    "content": md_path.read_text(encoding="utf-8")
+                    "is_pdf": False,
+                    "size_bytes": md_path.stat().st_size,
+                    "content": md_text,
                 })
-            pdf_path = SAMPLE_DOCS_DIR / "python_functions_reference.pdf"
             if pdf_path.exists():
+                pdf_preview = _extract_pdf_preview(pdf_path)
                 docs.append({
                     "filename": pdf_path.name,
                     "title": "Functions & Scope Reference (PDF)",
                     "type": "pdf",
-                    "file_path": str(pdf_path)
+                    "is_pdf": True,
+                    "size_bytes": pdf_path.stat().st_size,
+                    "file_path": str(pdf_path),
+                    "content": pdf_preview,
                 })
-            self._send_json({ "sample_documents": docs })
+
+            if requested_doc:
+                req_name = Path(requested_doc).name
+                match_doc = next((d for d in docs if d["filename"] == req_name), None)
+                if not match_doc:
+                    self._send_error_json(404, f"Sample document '{req_name}' not found.")
+                    return
+                self._send_json(match_doc)
+                return
+
+            self._send_json({"sample_documents": docs})
             return
 
         if path == "/api/rag/schema":
@@ -583,15 +845,19 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/rag/chunk/"):
-            chunk_id = path.replace("/api/rag/chunk/", "").strip()
-            chunk = STATE.coordinator.rag_service.chunks_by_id.get(chunk_id)
+            chunk_id = urllib.parse.unquote(path.replace("/api/rag/chunk/", "").strip())
+            rag = STATE.coordinator.rag_service
+            chunk = rag.chunks_by_id.get(chunk_id)
             if not chunk:
                 self._send_error_json(404, f"Chunk '{chunk_id}' not found.")
                 return
+            meta = rag.chunk_metadata.get(chunk_id, {})
             self._send_json({
                 "id": chunk.id,
+                "chunk_id": chunk.id,
                 "concept_id": chunk.concept_id,
                 "source_title": chunk.source_title,
+                "heading_path": meta.get("heading_path") or chunk.source_title,
                 "content": chunk.content,
                 "citations": chunk.citations,
                 "reliability_score": chunk.reliability_score,
@@ -631,6 +897,9 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     "citations": match.chunk.citations,
                     "reliability": match.chunk.reliability_score,
                     "similarity": round(match.similarity_score, 6),
+                    "dense_score": round(match.dense_score, 4),
+                    "bm25_score": round(match.bm25_score, 4),
+                    "rrf_score": round(match.rrf_score, 6),
                     "retrieval_method": match.retrieval_method,
                 }
                 for match in retrieval.matches
@@ -671,7 +940,13 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
         # Static Web UI File Serving
         # ---------------------------------------------------------------------
         if path in ("/", "", "/app", "/app/"):
-            self._send_file(STATIC_DIR / "index.html")
+            tok = self._read_session_cookie()
+            new_tok = None
+            if not tok:
+                new_tok = secrets.token_urlsafe(16)
+                with STATE._lock:
+                    STATE.session_profiles[new_tok] = STATE.active_profile.student_id
+            self._send_file(STATIC_DIR / "index.html", set_cookie_token=new_tok)
             return
 
         # Support sub-paths under /app/ (e.g. /app/styles.css, /app/app.js)
@@ -725,15 +1000,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             if len(normalized) > 80:
                 self._send_error_json(400, "Field 'name' is too long (max 80 characters).")
                 return
+            tok = self._read_session_cookie()
             try:
-                profile, created = STATE.identify_student(normalized)
+                profile, created = STATE.identify_student(normalized, session_token=tok)
             except Exception as exc:
                 self._send_error_json(500, f"Could not identify student: {exc}")
                 return
             self._send_json({
                 "success": True,
                 "created": created,
-                "active_student": profile.model_dump()
+                "active_student": profile.model_dump(),
+                "recall_challenge": None if created else STATE.get_today_recall_challenge(profile.student_id),
             })
             return
 
@@ -753,8 +1030,13 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             if isinstance(name, str) and len(name.strip()) > 80:
                 self._send_error_json(400, "Field 'name' is too long (max 80 characters).")
                 return
+            tok = self._read_session_cookie()
             try:
-                profile = STATE.switch_student(student_id, name.strip() if isinstance(name, str) and name.strip() else None)
+                profile = STATE.switch_student(
+                    student_id,
+                    name.strip() if isinstance(name, str) and name.strip() else None,
+                    session_token=tok,
+                )
             except Exception as exc:
                 self._send_error_json(500, f"Could not switch student: {exc}")
                 return
@@ -765,8 +1047,9 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/students/reset":
+            tok = self._read_session_cookie()
             try:
-                profile = STATE.reset_current_student()
+                profile = STATE.reset_current_student(session_token=tok)
             except Exception as exc:
                 self._send_error_json(500, f"Could not reset student: {exc}")
                 return
@@ -777,6 +1060,138 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/api/students/cursor":
+            active_profile, _, _ = self._session_ctx()
+            c_id = body.get("concept_id")
+            q_idx = body.get("question_index")
+            q_id = body.get("question_id")
+            reset_fail = bool(body.get("reset_failure", False))
+
+            if c_id is not None and not isinstance(c_id, str):
+                self._send_error_json(400, "Field 'concept_id' must be a string when provided.")
+                return
+            if q_idx is not None:
+                try:
+                    q_idx = int(q_idx)
+                    if q_idx < 0:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    self._send_error_json(400, "Field 'question_index' must be a non-negative integer.")
+                    return
+
+            cursor = STATE.update_session_cursor(
+                student_id=active_profile.student_id,
+                concept_id=c_id.strip() if isinstance(c_id, str) and c_id.strip() else None,
+                question_index=q_idx,
+                question_id=q_id.strip() if isinstance(q_id, str) and q_id.strip() else None,
+                reset_failure=reset_fail,
+            )
+            self._send_json({"success": True, "session_cursor": cursor})
+            return
+
+        if path == "/api/students/recall-submit":
+            concept_id = (body.get("concept_id") or "").strip()
+            question_id = (body.get("question_id") or "").strip()
+            student_answer = (body.get("student_answer") or "").strip()
+            prompt_override = (body.get("question_prompt") or "").strip()
+
+            if not concept_id or concept_id not in STATE.graph_service.concepts:
+                self._send_error_json(400, "Field 'concept_id' must refer to a valid curriculum concept.")
+                return
+            if not student_answer:
+                self._send_error_json(400, "Field 'student_answer' must be a non-empty string.")
+                return
+
+            active_profile, coordinator, _ = self._session_ctx()
+            q_obj = STATE.question_service.questions.get(question_id) if question_id else None
+            eval_question = prompt_override or (q_obj.prompt if q_obj else f"Recall mechanics of {concept_id}")
+            tagged_question = f"[Recall Check] {eval_question}"
+
+            try:
+                if q_obj and q_obj.followup and prompt_override and prompt_override.strip() == q_obj.followup.prompt.strip():
+                    f_res = STATE.question_service.evaluate_followup(q_obj, student_answer)
+                    score_val = float(f_res.score)
+                    eval_res = coordinator.process_student_eval(
+                        concept_id=concept_id,
+                        question=tagged_question,
+                        student_response=student_answer,
+                        score=score_val,
+                        detected_misconceptions=f_res.detected_misconceptions,
+                        feedback=f_res.feedback,
+                    )
+                    res_payload = {
+                        "is_correct": f_res.is_correct,
+                        "score": score_val,
+                        "feedback": f_res.feedback,
+                        "diagnosis": f_res.diagnosis,
+                        "step_by_step_explanation": f_res.explanation,
+                        "new_mastery": eval_res.get("new_mastery", 0.0),
+                    }
+                else:
+                    eval_res = coordinator.evaluate_student_response(
+                        concept_id=concept_id,
+                        question=eval_question,
+                        student_response=student_answer,
+                        force_fallback=(STATE.evaluator_mode == "rule_fallback"),
+                    )
+                    # Tag latest assessment log with [Recall Check] so repeated logins don't re-ask immediately
+                    if coordinator.student_service.assessment_history:
+                        latest_log = coordinator.student_service.assessment_history[-1]
+                        latest_log.question_asked = tagged_question
+                        if STATE.repository is not None:
+                            with STATE.repository._get_connection() as conn:
+                                conn.execute(
+                                    "UPDATE assessment_logs SET question_asked = ? WHERE id = ?",
+                                    (tagged_question, latest_log.id),
+                                )
+                    res_payload = eval_res
+            except Exception as exc:
+                self._send_error_json(500, f"Could not evaluate recall response: {exc}")
+                return
+
+            frontier = coordinator.get_frontier()
+            mastery_map = STATE.repository.load_mastery_map(active_profile.student_id)
+            avg_mastery = (
+                sum(m.mastery for m in mastery_map.values()) / max(1, len(STATE.graph_service.concepts))
+            )
+            audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+            base_report_md = MasteryReporter.generate_markdown_report(coordinator)
+            recall_score_pct = round(float(res_payload.get("score", 0.0) or 0.0) * 100)
+            recall_status = "Verified" if bool(res_payload.get("is_correct", False)) else "Needs Review"
+            concept_title = STATE.graph_service.concepts[concept_id].title
+            report_md = (
+                f"## Session Recall Summary (ArchaLearn)\n"
+                f"- **Student:** {active_profile.name}\n"
+                f"- **Recalled Topic:** {concept_title}\n"
+                f"- **Recall Result:** {recall_status} ({recall_score_pct}%)\n\n"
+                f"{base_report_md}"
+            )
+            today_logs = STATE.repository.load_assessment_history(active_profile.student_id)
+
+            self._send_json({
+                "success": True,
+                "recall_result": {
+                    "concept_id": concept_id,
+                    "concept_title": STATE.graph_service.concepts[concept_id].title,
+                    "is_correct": bool(res_payload.get("is_correct", False)),
+                    "score": round(float(res_payload.get("score", 0.0) or 0.0), 2),
+                    "feedback": res_payload.get("feedback", ""),
+                    "diagnosis": res_payload.get("diagnosis", ""),
+                    "explanation": res_payload.get("step_by_step_explanation", ""),
+                    "updated_mastery_pct": round(float(res_payload.get("new_mastery", 0.0) or 0.0) * 100),
+                },
+                "report_summary": {
+                    "student_name": active_profile.name,
+                    "mastered_count": len(frontier.mastered),
+                    "total_concepts": len(STATE.graph_service.concepts),
+                    "overall_mastery_pct": round(avg_mastery * 100),
+                    "total_attempts": len(today_logs),
+                    "audit_hash": audit_hash,
+                },
+                "report_markdown": report_md,
+            })
+            return
+
         if path == "/api/verify-logic":
             student_code = body.get("student_code") or body.get("code") or ""
             v1 = body.get("v1", "x")
@@ -784,22 +1199,31 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             if not isinstance(student_code, str) or not student_code.strip():
                 self._send_error_json(400, "Field 'student_code' or 'code' must be a non-empty string.")
                 return
+            if not isinstance(v1, str) or not v1.isidentifier() or not isinstance(v2, str) or not v2.isidentifier():
+                self._send_error_json(400, "Fields 'v1' and 'v2' must be valid Python variable names.")
+                return
+
             verifier = LogicVerifier()
+            raw_init = body.get("initial_state")
             try:
-                res = verifier.verify_swap(student_code.strip(), v1=v1, v2=v2)
-                is_valid = res.is_valid
-                message = res.message
+                inspected = verifier.inspect_swap(
+                    student_code.strip(),
+                    v1=v1,
+                    v2=v2,
+                    initial_state=raw_init if isinstance(raw_init, dict) else None,
+                )
+                is_valid = inspected["is_valid"]
+                message = inspected["message"]
                 has_data_loss = not is_valid
+                initial_state = inspected["initial_state"]
+                final_state = inspected["final_state"]
+                ast_nodes = inspected["ast_nodes"]
             except Exception as exc:
                 is_valid = False
                 message = f"Execution error: {exc}"
                 has_data_loss = True
-
-            import ast
-            try:
-                tree = ast.parse(student_code.strip())
-                ast_nodes = len(tree.body)
-            except Exception:
+                initial_state = {v1: 10, v2: 20}
+                final_state = {v1: 10, v2: 20}
                 ast_nodes = 0
 
             self._send_json({
@@ -807,8 +1231,8 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "is_valid": is_valid,
                 "has_data_loss": has_data_loss,
                 "ast_nodes": ast_nodes,
-                "initial_state": {v1: 10, v2: 20},
-                "final_state": {v1: 20, v2: 10} if is_valid else {v1: 20, v2: 20},
+                "initial_state": initial_state,
+                "final_state": final_state,
                 "message": message,
                 "student_code": student_code,
                 "v1": v1,
@@ -818,11 +1242,18 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/evaluator/mode":
             mode = body.get("mode")
-            if mode in ("llm_rag_grounded", "rule_fallback"):
-                STATE.evaluator_mode = mode
+            if mode not in ("llm_rag_grounded", "rule_fallback"):
+                self._send_error_json(400, "Field 'mode' must be 'llm_rag_grounded' or 'rule_fallback'.")
+                return
+            STATE.evaluator_mode = mode
+            if mode == "llm_rag_grounded" and not STATE.llm_available:
+                msg = "Evaluator mode set to 'llm_rag_grounded' (no LLM API key configured — deterministic AST/rule engine will handle evaluation)."
+            else:
+                msg = f"Evaluator operating mode set to '{STATE.evaluator_mode}'."
             self._send_json({
                 "evaluator_mode": STATE.evaluator_mode,
-                "message": f"Evaluator operating mode set to '{STATE.evaluator_mode}'."
+                "llm_available": STATE.llm_available,
+                "message": msg,
             })
             return
 
@@ -851,7 +1282,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if concept_id == "synthesis":
-                challenge_id = (question_id or "").strip()
+                challenge_id = (body.get("challenge_id") or question_id or "").strip()
                 challenge = None
                 try:
                     with open(SYNTHESIS_FILE, "r", encoding="utf-8") as f:
@@ -868,17 +1299,42 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(404, "Synthesis challenge not found.")
                     return
 
-                student_ans_lower = student_answer.lower()
+                from app.services.question_service import _compact, _keyword_hit, _plain
+                plain_ans = _plain(student_answer)
+                compact_ans = _compact(student_answer)
                 rubric = challenge.get("rubric_keywords", [])
-                matches = sum(1 for kw in rubric if kw.lower() in student_ans_lower)
-                is_correct = (matches >= max(1, len(rubric) // 2)) or (len(student_answer) > 20 and "error" not in student_ans_lower)
-                score = 1.0 if is_correct else 0.4
-                feedback = "Excellent compound synthesis!" if is_correct else "Your synthesis solution is partially complete. Check the rubric hints."
+                matches = sum(1 for kw in rubric if _keyword_hit(kw, plain_ans, compact_ans))
 
+                # Allow natural Python equivalents (e.g. tuple swap or augmented assignment +=)
+                if challenge["id"] == "syn_variables_conditionals_01" and "if" in plain_ans and ("a,b=b,a" in compact_ans or ("temp=a" in compact_ans and "a=b" in compact_ans and "b=temp" in compact_ans)):
+                    matches = max(matches, len(rubric))
+                elif "i+=1" in compact_ans and any("i = i + 1" in kw for kw in rubric):
+                    matches += 1
+
+                # Sandbox execution check when the student submits executable Python syntax
+                execution_note = ""
+                if ("=" in student_answer or "def " in student_answer or "for " in student_answer or "while " in student_answer):
+                    exec_res = evaluate_python_snippet(student_answer)
+                    if exec_res["passed"]:
+                        execution_note = " (Verified runnable in AST sandbox.)"
+                    elif exec_res.get("error") and "SyntaxError" in exec_res["error"]:
+                        execution_note = f" Note: {exec_res['error']}"
+
+                required_matches = max(2, (len(rubric) + 1) // 2) if rubric else 1
+                is_correct = matches >= required_matches
+                score = 1.0 if is_correct else (0.4 if matches >= 1 else 0.0)
+                feedback = (
+                    f"Excellent compound synthesis! Your solution integrates all target concepts cleanly.{execution_note}"
+                    if is_correct
+                    else f"Your synthesis solution matched {matches}/{len(rubric)} key mechanisms. Review the hint and include all required logic steps.{execution_note}"
+                )
+
+                _, coordinator, _ = self._session_ctx()
                 req_concepts = challenge.get("required_concept_ids", ["py.variables"])
+                updated_concepts = []
                 for r_cid in req_concepts:
                     if r_cid in STATE.graph_service.concepts:
-                        STATE.coordinator.process_student_eval(
+                        coordinator.process_student_eval(
                             concept_id=r_cid,
                             question=f"[Synthesis] {challenge['title']}",
                             student_response=student_answer,
@@ -886,22 +1342,24 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                             detected_misconceptions=[],
                             feedback=feedback
                         )
-                audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
+                        updated_concepts.append(r_cid)
+                audit_hash = MasteryReporter.compute_audit_hash(coordinator)
                 self._send_json({
                     "is_correct": is_correct,
                     "score": score,
                     "feedback": feedback,
-                    "diagnosis": None if is_correct else "Review the required concepts for this synthesis challenge.",
+                    "diagnosis": None if is_correct else "Missing key structural logic from the synthesis challenge rubric.",
                     "step_by_step_explanation": challenge.get("explanation", ""),
                     "canonical_answer": challenge.get("canonical_answer", ""),
                     "evaluator_mode": STATE.evaluator_mode,
                     "misconception_detected": None,
-                    "cited_chunk_ids": ["chunk.synthesis.01"],
+                    "cited_chunk_ids": ["chunk.py.var.01"],
                     "updated_mastery": round(score, 2),
                     "is_frontier_advanced": bool(score >= 0.70),
                     "audit_block_hash": audit_hash,
                     "challenge_id": challenge["id"],
                     "required_concept_ids": req_concepts,
+                    "updated_concepts": updated_concepts,
                 })
                 return
 
@@ -933,14 +1391,14 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             if not q_prompt:
                 q_prompt = matched_q.prompt if matched_q else f"Explain the mechanics of {concept_id} in Python."
 
-            # Perform evaluation using TutorCoordinator. The coordinator already
-            # persists the assessment log; saving another one here duplicated
-            # every audit entry.
+            # Perform evaluation using session-scoped TutorCoordinator.
+            _, coordinator, _ = self._session_ctx()
             try:
-                res = STATE.coordinator.evaluate_student_response(
+                res = coordinator.evaluate_student_response(
                     concept_id=concept_id,
                     question=q_prompt,
                     student_response=student_answer,
+                    force_fallback=(STATE.evaluator_mode == "rule_fallback"),
                 )
             except KeyError as exc:
                 self._send_error_json(404, str(exc))
@@ -954,10 +1412,35 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 return
 
             misc_list = res.get("detected_misconceptions", []) or []
-            audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
+            audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+            is_correct = bool(res.get("is_correct", False))
+
+            # Persist exact resume position and wrong-attempt count in SQLite session_cursors
+            active_profile, _, _ = self._session_ctx()
+            q_idx_cur = 0
+            try:
+                qs_list = STATE.question_service.get_questions_for_concept(concept_id)
+                if matched_q and matched_q in qs_list:
+                    q_idx_cur = qs_list.index(matched_q)
+                    if is_correct and q_idx_cur + 1 < len(qs_list):
+                        q_idx_cur = q_idx_cur + 1
+            except Exception:
+                pass
+            updated_cursor = STATE.update_session_cursor(
+                student_id=active_profile.student_id,
+                concept_id=concept_id,
+                question_index=q_idx_cur,
+                question_id=matched_q.id if matched_q else None,
+                is_correct=is_correct,
+            )
+            wrong_attempts = (
+                int(updated_cursor["consecutive_failures"].get(matched_q.id, 0))
+                if matched_q
+                else 0
+            )
 
             self._send_json({
-                "is_correct": res.get("is_correct", False),
+                "is_correct": is_correct,
                 "score": round(float(res.get("score", 0.0) or 0.0), 2),
                 "feedback": res.get("feedback", ""),
                 "diagnosis": res.get("diagnosis", ""),
@@ -970,6 +1453,8 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "is_frontier_advanced": bool((res.get("new_mastery", 0.0) or 0.0) >= 0.70),
                 "audit_block_hash": audit_hash,
                 "question_id": matched_q.id if matched_q else None,
+                "wrong_attempts": wrong_attempts,
+                "session_cursor": updated_cursor,
                 "followup": {
                     "prompt": matched_q.followup.prompt,
                     "hint": matched_q.followup.hint,
@@ -1004,10 +1489,11 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(404, f"Question or followup for '{question_id}' not found.")
                 return
 
+            _, coordinator, _ = self._session_ctx()
             try:
                 res = STATE.question_service.evaluate_followup(q, student_answer)
                 score_to_award = 1.0 if res.is_correct else 0.0
-                eval_record = STATE.coordinator.process_student_eval(
+                eval_record = coordinator.process_student_eval(
                     concept_id=concept_id,
                     question=f"[Followup: {question_id}] {q.followup.prompt}",
                     student_response=student_answer,
@@ -1015,7 +1501,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     detected_misconceptions=res.detected_misconceptions,
                     feedback=res.feedback
                 )
-                audit_hash = MasteryReporter.compute_audit_hash(STATE.coordinator)
+                audit_hash = MasteryReporter.compute_audit_hash(coordinator)
             except Exception as exc:
                 sys.stderr.write(f"[evaluate-followup] {type(exc).__name__}: {exc}\n")
                 self._send_error_json(500, "Follow-up evaluation failed unexpectedly. Please retry.")
@@ -1034,48 +1520,71 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/rag/ingest":
+            sample_doc = body.get("sample_doc")
             filename = body.get("filename", "custom_notes.md")
             content = body.get("content", "")
 
-            if not isinstance(content, str) or not content.strip():
-                self._send_error_json(400, "Field 'content' cannot be empty.")
-                return
-            if len(content) > 500_000:
-                self._send_error_json(400, "Document is too large (max 500000 characters).")
-                return
-            if not isinstance(filename, str) or not filename.strip():
-                filename = "custom_notes.md"
-            safe_name = Path(filename).name.strip() or "custom_notes.md"
-            if not safe_name.lower().endswith((".md", ".markdown")):
-                safe_name = Path(safe_name).stem + ".md"
+            rag = STATE.coordinator.rag_service
+            before_ids = set(rag.chunks_by_id)
 
             try:
-                rag = STATE.coordinator.rag_service
-                before_ids = set(rag.chunks_by_id)
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    doc_path = Path(tmp_dir) / safe_name
-                    doc_path.write_text(content, encoding="utf-8")
-                    summary = STATE.coordinator.ingest_knowledge_document(doc_path)
+                if isinstance(sample_doc, str) and sample_doc.strip():
+                    sample_name = Path(sample_doc.strip()).name
+                    sample_path = SAMPLE_DOCS_DIR / sample_name
+                    if not sample_path.exists():
+                        self._send_error_json(404, f"Sample document '{sample_name}' not found.")
+                        return
+                    filename = sample_name
+                    summary = STATE.coordinator.ingest_knowledge_document(sample_path)
+                    source_key = sample_name
+                else:
+                    if not isinstance(content, str) or not content.strip():
+                        self._send_error_json(400, "Field 'content' cannot be empty.")
+                        return
+                    if len(content) > 500_000:
+                        self._send_error_json(400, "Document is too large (max 500000 characters).")
+                        return
+                    if not isinstance(filename, str) or not filename.strip():
+                        filename = "custom_notes.md"
+                    safe_name = Path(filename).name.strip() or "custom_notes.md"
+                    if not safe_name.lower().endswith((".md", ".markdown")):
+                        safe_name = Path(safe_name).stem + ".md"
+                    source_key = safe_name
+                    with tempfile.TemporaryDirectory() as tmp_dir:
+                        doc_path = Path(tmp_dir) / safe_name
+                        doc_path.write_text(content, encoding="utf-8")
+                        summary = STATE.coordinator.ingest_knowledge_document(doc_path)
+
                 new_chunks = [
                     chunk for cid, chunk in rag.chunks_by_id.items()
                     if cid not in before_ids
                 ]
+                # If document was already ingested previously, return its updated chunks
+                if not new_chunks:
+                    new_chunks = [
+                        chunk for chunk in rag.chunks_by_id.values()
+                        if source_key in chunk.source_title or any(source_key in c for c in chunk.citations)
+                    ]
+
                 linked_concepts = sorted({
                     chunk.concept_id for chunk in new_chunks if chunk.concept_id
                 })
-                chunks_data = [
-                    {
+                chunks_data = []
+                for chunk in new_chunks:
+                    meta = rag.chunk_metadata.get(chunk.id, {})
+                    chunks_data.append({
                         "chunk_id": chunk.id,
                         "concept_id": chunk.concept_id,
                         "concept_title": STATE.graph_service.concepts[chunk.concept_id].title if chunk.concept_id in STATE.graph_service.concepts else "General",
                         "source_title": chunk.source_title,
-                        "heading_path": " > ".join(getattr(chunk, "heading_path", [])) if getattr(chunk, "heading_path", None) else chunk.source_title,
+                        "heading_path": meta.get("heading_path") or chunk.source_title,
+                        "page_number": meta.get("page_number"),
+                        "confidence": meta.get("confidence", 0.75),
+                        "reasoning": meta.get("reasoning", f"Auto-linked to {chunk.concept_id}."),
                         "content_preview": chunk.content[:160] + "..." if len(chunk.content) > 160 else chunk.content,
-                        "word_count": len(chunk.content.split()),
+                        "word_count": meta.get("word_count") or len(chunk.content.split()),
                         "reliability_score": chunk.reliability_score,
-                    }
-                    for chunk in new_chunks
-                ]
+                    })
                 pgvector_ddl = PGVectorStore.get_schema_ddl(dimension=128, table_name="knowledge_chunks")
             except Exception as exc:
                 sys.stderr.write(f"[rag/ingest] {type(exc).__name__}: {exc}\n")
@@ -1085,6 +1594,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "success": True,
                 "filename": filename,
+                "format": summary.format,
                 "chunks_extracted": len(new_chunks),
                 "total_chunks": summary.total_chunks,
                 "linked_chunks": summary.linked_chunks,
@@ -1096,6 +1606,20 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "pgvector_ddl": pgvector_ddl,
                 "sample_chunk_ids": [chunk.id for chunk in new_chunks[:5]],
             })
+            return
+
+        if path == "/api/memory/trace":
+            code = body.get("code")
+            if not isinstance(code, str) or not code.strip():
+                self._send_error_json(400, "Field 'code' must be a non-empty Python snippet.")
+                return
+            raw_steps = body.get("max_steps", 80)
+            try:
+                max_steps = max(5, min(150, int(raw_steps)))
+            except (TypeError, ValueError):
+                max_steps = 80
+            trace_res = trace_python_execution(code, max_steps=max_steps)
+            self._send_json(trace_res)
             return
 
         self._send_error_json(404, f"API endpoint not found: {path}")

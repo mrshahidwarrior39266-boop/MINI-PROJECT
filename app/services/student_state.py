@@ -40,14 +40,15 @@ class StudentStateService:
         feedback: str = ""
     ) -> Tuple[ConceptMastery, AssessmentLog]:
         """
-        Updates concept mastery using an evidence-based Exponential Moving Average (EMA)
-        with an explicit misconception penalty.
+        Updates concept mastery using Hybrid Bayesian Knowledge Tracing (BKT)
+        blended with evidence-weighted Exponential Moving Average (EMA) and
+        explicit misconception penalties.
 
-        Math:
-            alpha = 0.35 (learning rate)
-            new_mastery = (1 - alpha) * old_mastery + alpha * score
-            if misconceptions detected:
-                new_mastery = max(0.0, new_mastery - (0.12 * count))
+        BKT Parameters:
+            P(L_0) = 0.15 (prior probability of latent mastery)
+            P(T)   = 0.30 (learning transition probability per attempt)
+            P(S)   = 0.10 (slip probability)
+            P(G)   = 0.20 (lucky guess probability)
 
         Confidence increases monotonically with observation count:
             confidence = 1.0 - e^(-0.45 * attempts)
@@ -62,13 +63,31 @@ class StudentStateService:
         if is_correct:
             record.success_count += 1
 
-        # 2. Mathematical Mastery Calculation
-        alpha = 0.35  # responsiveness to new evidence
-        base_update = ((1.0 - alpha) * record.mastery) + (alpha * score)
+        # 2. Hybrid BKT + Evidence-Weighted Mastery Calculation
+        p_init = 0.15
+        p_transit = 0.20
+        p_slip = 0.10
+        p_guess = 0.22
+
+        prior = p_init if (record.attempts_count == 1 and record.mastery == 0.0) else record.mastery
+        if is_correct:
+            num = prior * (1.0 - p_slip)
+            den = num + (1.0 - prior) * p_guess
+            posterior = num / max(1e-6, den)
+            bkt_next = posterior + (1.0 - posterior) * p_transit
+        else:
+            num = prior * p_slip
+            den = num + (1.0 - prior) * (1.0 - p_guess)
+            posterior = num / max(1e-6, den)
+            bkt_next = posterior + (1.0 - posterior) * (p_transit * 0.20)
+
+        alpha = 0.35
+        ema_next = ((1.0 - alpha) * record.mastery) + (alpha * score)
+        blended_mastery = (0.35 * bkt_next) + (0.65 * ema_next)
 
         # Misconception penalty: cognitive bugs reduce mastery immediately
         misconception_penalty = len(detected_misconceptions) * 0.12
-        updated_mastery = max(0.0, min(1.0, base_update - misconception_penalty))
+        updated_mastery = max(0.0, min(1.0, blended_mastery - misconception_penalty))
 
         record.mastery = round(updated_mastery, 4)
 
@@ -87,12 +106,11 @@ class StudentStateService:
             existing.update(detected_misconceptions)
             record.active_misconceptions = sorted(list(existing))
 
-        # 5. Spaced Repetition Scheduling (Interval Growth)
-        # Higher consecutive success leads to exponential days until review
-        if is_correct:
-            interval_days = int(math.pow(2, min(record.success_count, 5)))
+        # 5. DSR-Calibrated Spaced Repetition Scheduling
+        if is_correct and not detected_misconceptions:
+            interval_days = max(1, round(math.pow(2, min(record.success_count, 5)) / max(0.5, self.profile.pace_rate)))
         else:
-            interval_days = 1  # Remediate tomorrow if failed
+            interval_days = 1  # Remediate tomorrow if failed or misconception active
 
         record.next_review_due = now + timedelta(days=interval_days)
 

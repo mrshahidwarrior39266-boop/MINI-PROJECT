@@ -1,0 +1,17 @@
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.coverage
+htmlcov
+tests
+assets_archived
+changes.png
+diff .png
+req.png
+*.skill
+*.db
+.planning
+make_ppt.py
+ARCHALEARN_Mini_Project_Presentation.pptx

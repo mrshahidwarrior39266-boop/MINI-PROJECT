@@ -114,6 +114,40 @@ def test_concept_linker_deterministic_fallback():
     assert result.confidence >= 0.70
     assert chunk.concept_id == "py.while_loops"
 
+    op_chunk = DocumentChunk(
+        id="chunk_test_ops",
+        source="ops.md",
+        heading_path=["Arithmetic", "Operators and Floor Division"],
+        content="The floor division operator // and modulo operator % control arithmetic precedence.",
+    )
+    op_res = linker.link_chunk(op_chunk)
+    assert op_res.primary_concept_id == "py.operators_expressions"
+
+
+def test_concept_linker_llm_structured_call():
+    """ConceptLinkerService must invoke MockLLMClient.complete_structured cleanly."""
+    from app.models.rag import ConceptLinkageResult
+    graph = ConceptGraphService(CONCEPTS_FILE)
+    expected = ConceptLinkageResult(
+        chunk_id="chunk_llm_01",
+        primary_concept_id="py.functions",
+        secondary_concept_ids=["py.variables"],
+        confidence=0.95,
+        reasoning="Teaches def and return statements.",
+        key_takeaways=["Functions return values explicitly."],
+    )
+    mock_llm = MockLLMClient(default_model_instance=expected)
+    linker = ConceptLinkerService(concepts_catalog=graph.concepts, llm_client=mock_llm)
+    chunk = DocumentChunk(
+        id="chunk_llm_01",
+        source="funcs.md",
+        heading_path=["Functions"],
+        content="Define reusable functions with def and return.",
+    )
+    res = linker.link_chunk(chunk)
+    assert res.primary_concept_id == "py.functions"
+    assert len(mock_llm.call_history) == 1
+
 
 def test_vector_store_sqlite_operations(tmp_path):
     """Test vector storage, BLOB packing, and cosine similarity ranking in SQLite."""

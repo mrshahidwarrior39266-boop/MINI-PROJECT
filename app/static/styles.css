@@ -96,9 +96,145 @@ code, pre, .font-mono {
   box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
-/* Smooth fade transitions */
+/* Smooth fade & micro-interaction transitions */
 .smooth-fade {
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Tactile button press and card hover elevation */
+button, .btn-interactive {
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
+}
+button:not(:disabled):active, .btn-interactive:active {
+  transform: scale(0.97);
+}
+
+.card-lift {
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, box-shadow 0.24s ease, background-color 0.2s ease;
+}
+.card-lift:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.28);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.65);
+}
+
+/* View & modal entrance animations */
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.view-enter {
+  animation: viewEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes modalPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.modal-pop {
+  animation: modalPop 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes msgSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.msg-enter {
+  animation: msgSlideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes toastSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+.toast-enter {
+  animation: toastSlideIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Hide horizontal scrollbars for sleek nav bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Smooth animated progress bars */
+.progress-fill {
+  transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Top nav active pill */
+.nav-tab {
+  position: relative;
+  padding: 0.28rem 0.6rem;
+  border-radius: 0.45rem;
+  transition: color 0.18s ease, background-color 0.18s ease;
+}
+.nav-tab.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+.nav-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0.6rem;
+  right: 0.6rem;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+
+/* Thinking pulse dots */
+@keyframes dotBounce {
+  0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+  40% { transform: scale(1); opacity: 1; }
+}
+.typing-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: dotBounce 1.2s infinite ease-in-out both;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.16s; }
+.typing-dot:nth-child(3) { animation-delay: 0.32s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-float, .anim-pulse-glow, .anim-arrow-flow, .anim-pulse-ring,
+  .scene-enter, .view-enter, .modal-pop, .msg-enter, .toast-enter, .typing-dot {
+    animation: none !important;
+  }
+  .progress-fill, button, .card-lift {
+    transition: none !important;
+  }
 }
 
 /* Animation keyframes for scene elements */
@@ -187,9 +323,217 @@ main {
   min-width: 0;
 }
 
+/* Smooth theme crossfade across surfaces */
+body, header, aside, section, button, input, textarea, select, pre, table, .floating-cockpit, .nav-tab {
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+/* Animated Dark / Light Theme Toggle Icon */
+@keyframes themeIconPop {
+  0% { transform: rotate(-90deg) scale(0.6); opacity: 0.4; }
+  65% { transform: rotate(12deg) scale(1.1); opacity: 1; }
+  100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+.theme-icon-spin {
+  animation: themeIconPop 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==========================================================================
+   LIGHT THEME (html.theme-light) — Clean Editorial Paper Palette
+   ========================================================================== */
+html.theme-light {
+  --bg-app: #f4f6f9;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #eef2f7;
+  --bg-input: #f8fafc;
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-focus: rgba(2, 132, 199, 0.45);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  color-scheme: light;
+}
+
+html.theme-light body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+}
+
+html.theme-light ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.16);
+}
+html.theme-light ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.3);
+}
+
+/* Core surface & Tailwind dark-token mappings in Light Theme */
+html.theme-light header,
+html.theme-light .bg-\[\#111113\] {
+  background-color: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+html.theme-light .bg-codex-base { background-color: var(--bg-app) !important; }
+html.theme-light .bg-codex-sidebar { background-color: var(--bg-sidebar) !important; }
+html.theme-light .bg-codex-card { background-color: var(--bg-card) !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+html.theme-light .hover\:bg-codex-card:hover,
+html.theme-light .hover\:bg-codex-hover:hover { background-color: var(--bg-card-hover) !important; }
+html.theme-light .border-codex-border { border-color: var(--border-subtle) !important; }
+
+html.theme-light .bg-\[\#18181c\],
+html.theme-light .bg-\[\#141418\],
+html.theme-light .bg-\[\#14151a\],
+html.theme-light .bg-\[\#141416\],
+html.theme-light .bg-\[\#17171a\],
+html.theme-light .bg-\[\#121214\],
+html.theme-light .bg-\[\#1b1714\],
+html.theme-light .bg-\[\#201914\],
+html.theme-light .bg-\[\#0e1612\],
+html.theme-light .bg-\[\#090e0c\],
+html.theme-light .bg-\[\#0f1115\],
+html.theme-light .bg-\[\#0e0f12\] {
+  background-color: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+html.theme-light .bg-\[\#1f1f24\],
+html.theme-light .bg-\[\#202026\],
+html.theme-light .bg-\[\#2a2a30\],
+html.theme-light .bg-zinc-900,
+html.theme-light .bg-zinc-800 {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+html.theme-light .hover\:bg-\[\#34343a\]:hover,
+html.theme-light .hover\:bg-\[\#2c2c34\]:hover,
+html.theme-light .hover\:bg-zinc-700:hover {
+  background-color: #cbd5e1 !important;
+}
+
+html.theme-light .bg-black\/40,
+html.theme-light .bg-black\/50,
+html.theme-light .bg-black\/60 {
+  background-color: #f1f5f9 !important;
+}
+
+html.theme-light .text-white,
+html.theme-light .text-codex-text,
+html.theme-light .text-zinc-100,
+html.theme-light .text-zinc-200,
+html.theme-light .text-zinc-300 {
+  color: #0f172a !important;
+}
+
+html.theme-light .text-codex-secondary,
+html.theme-light .text-zinc-400 {
+  color: #475569 !important;
+}
+
+html.theme-light .text-codex-muted,
+html.theme-light .text-zinc-500 {
+  color: #64748b !important;
+}
+
+html.theme-light .hover\:text-white:hover {
+  color: #020617 !important;
+}
+
+html.theme-light .text-cyan-200\/90,
+html.theme-light .text-cyan-300,
+html.theme-light .text-cyan-400 {
+  color: #0369a1 !important;
+}
+
+html.theme-light .text-emerald-100,
+html.theme-light .text-emerald-200,
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html.theme-light .text-amber-100,
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-300\/80,
+html.theme-light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html.theme-light .text-rose-100,
+html.theme-light .text-rose-300,
+html.theme-light .text-rose-400 {
+  color: #be123c !important;
+}
+
+html.theme-light .text-purple-100,
+html.theme-light .text-purple-300,
+html.theme-light .text-purple-400 {
+  color: #6d28d9 !important;
+}
+
+/* Keep animated stages dark-tinted with soft shadow for readability of visual boxes */
+html.theme-light .video-theater,
+html.theme-light .grid-canvas {
+  background-color: #111827 !important;
+  color: #f8fafc !important;
+}
+html.theme-light .video-theater *,
+html.theme-light .grid-canvas * {
+  color: #f8fafc;
+}
+
+html.theme-light .floating-cockpit {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
+}
+
+html.theme-light .nav-tab.active {
+  color: #0f172a !important;
+  background: rgba(14, 165, 233, 0.12);
+}
+
+html.theme-light button.bg-white,
+html.theme-light .bg-white.text-black {
+  background-color: #0f172a !important;
+  color: #ffffff !important;
+}
+html.theme-light button.bg-white:hover,
+html.theme-light .bg-white.text-black:hover {
+  background-color: #1e293b !important;
+}
+
+html.theme-light button.bg-emerald-400,
+html.theme-light button.bg-cyan-400,
+html.theme-light button.bg-amber-400,
+html.theme-light button.bg-amber-500,
+html.theme-light button.bg-purple-500 {
+  color: #0f172a !important;
+}
+
+/* Responsive Layout Breakpoints */
 @media (max-width: 1024px) {
   #curriculum-sidebar {
     display: none;
+  }
+  #curriculum-sidebar.mobile-open {
+    display: flex;
+    position: fixed;
+    top: 2.75rem;
+    left: 0;
+    bottom: 0;
+    width: 17rem;
+    z-index: 60;
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.45);
+  }
+}
+
+@media (max-width: 640px) {
+  .view-panel {
+    padding: 1rem !important;
+    padding-bottom: 5.5rem !important;
   }
 }
 

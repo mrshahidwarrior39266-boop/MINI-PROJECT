@@ -245,15 +245,12 @@ def _validate_swap_ast(tree: ast.Module) -> Optional[str]:
     return None
 
 
-def run_symbolic_code_evaluation(code_str: str, setup_env: Dict[str, Any], goal_check) -> Tuple[bool, str]:
-    """
-    Executes student code in an isolated dictionary and checks if the state
-    transition satisfies the pedagogical goal.
-
-    Returns (success, message). The message "NO_CODE" means the answer was
-    prose rather than executable code, so the caller should fall back to
-    conceptual grading.
-    """
+def _evaluate_blocks_detailed(
+    code_str: str,
+    setup_env: Dict[str, Any],
+    goal_check,
+) -> Tuple[bool, str, Dict[str, Any], int]:
+    """Execute candidate assignment blocks in an isolated dict and capture final state and AST node count."""
     safe_builtins = {
         "print": print,
         "len": len,
@@ -266,6 +263,8 @@ def run_symbolic_code_evaluation(code_str: str, setup_env: Dict[str, Any], goal_
     }
 
     first_failure = None
+    first_final_env: Dict[str, Any] = dict(setup_env)
+    first_ast_nodes = 0
     ran_any_code = False
 
     for block in _split_alternatives(code_str):
@@ -282,6 +281,10 @@ def run_symbolic_code_evaluation(code_str: str, setup_env: Dict[str, Any], goal_
                 first_failure = f"Syntax error: {exc}. Check that every line is a valid assignment."
             continue
 
+        ast_nodes = len(tree.body)
+        if first_ast_nodes == 0:
+            first_ast_nodes = ast_nodes
+
         validation_error = _validate_swap_ast(tree)
         if validation_error:
             if first_failure is None:
@@ -294,28 +297,44 @@ def run_symbolic_code_evaluation(code_str: str, setup_env: Dict[str, Any], goal_
         except NameError as exc:
             if first_failure is None:
                 first_failure = f"NameError: {exc}. You referred to a variable before giving it a value."
+                first_final_env = exec_env
             continue
         except Exception as exc:  # noqa: BLE001 - report any runtime mistake to the student
             if first_failure is None:
                 first_failure = f"Execution error: {exc}"
+                first_final_env = exec_env
             continue
 
-        # Evaluate goal against memory state.
         try:
             success, message = goal_check(setup_env, exec_env)
         except Exception as exc:  # noqa: BLE001
             if first_failure is None:
                 first_failure = f"Logic check error: {exc}"
+                first_final_env = exec_env
             continue
 
         if success:
-            return True, message
+            return True, message, exec_env, ast_nodes
         if first_failure is None:
             first_failure = message
+            first_final_env = exec_env
 
     if not ran_any_code:
-        return False, "NO_CODE"
-    return False, first_failure or "The code did not achieve the goal."
+        return False, "NO_CODE", dict(setup_env), 0
+    return False, first_failure or "The code did not achieve the goal.", first_final_env, first_ast_nodes
+
+
+def run_symbolic_code_evaluation(code_str: str, setup_env: Dict[str, Any], goal_check) -> Tuple[bool, str]:
+    """
+    Executes student code in an isolated dictionary and checks if the state
+    transition satisfies the pedagogical goal.
+
+    Returns (success, message). The message "NO_CODE" means the answer was
+    prose rather than executable code, so the caller should fall back to
+    conceptual grading.
+    """
+    success, message, _, _ = _evaluate_blocks_detailed(code_str, setup_env, goal_check)
+    return success, message
 
 
 def check_swap_goal(v1: str, v2: str):
@@ -353,3 +372,25 @@ class LogicVerifier:
             goal_check=checker,
         )
         return LogicVerificationResult(is_valid=valid, message=msg)
+
+    def inspect_swap(
+        self,
+        code_str: str,
+        v1: str = "x",
+        v2: str = "y",
+        initial_state: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Run AST swap verification and return actual initial/final states and node count."""
+        env = dict(initial_state) if isinstance(initial_state, dict) and v1 in initial_state and v2 in initial_state else {v1: 10, v2: 20}
+        valid, msg, final_env, ast_nodes = _evaluate_blocks_detailed(
+            code_str=code_str,
+            setup_env=env,
+            goal_check=check_swap_goal(v1, v2),
+        )
+        return {
+            "is_valid": valid,
+            "message": msg,
+            "initial_state": env,
+            "final_state": final_env,
+            "ast_nodes": ast_nodes,
+        }

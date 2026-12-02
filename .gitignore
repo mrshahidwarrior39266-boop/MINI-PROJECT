@@ -22,3 +22,6 @@ app/data/transcripts/
 
 # Editor and agent temporary skill archives
 *.skill
+
+# Vercel local project link directory
+.vercel/

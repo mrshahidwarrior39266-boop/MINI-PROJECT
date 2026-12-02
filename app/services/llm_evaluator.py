@@ -54,20 +54,65 @@ PEDAGOGICAL PRINCIPLES:
         self.logic_verifier = logic_verifier or LogicVerifier()
         self.pedagogy_service = pedagogy_service
 
-    def evaluate(self, request: LLMEvaluationRequest) -> LLMEvaluationResponse:
+    def evaluate(
+        self,
+        request: LLMEvaluationRequest,
+        force_fallback: bool = False,
+    ) -> LLMEvaluationResponse:
         """Evaluate student response using LLM with RAG grounding, with automatic fallback."""
         # Check pure computational logic invariant first if response is Python code
         is_verified_swap = self._check_logic_invariants(request)
 
-        # Attempt LLM evaluation if client is available
-        if self.llm_client is not None:
+        # Attempt LLM evaluation if client is available and fallback is not forced
+        if not force_fallback and self.llm_client is not None:
             try:
-                return self._evaluate_with_llm(request, is_verified_swap)
+                response = self._evaluate_with_llm(request, is_verified_swap)
+                return self._apply_socratic_guardrails(response, request, is_verified_swap)
             except Exception as exc:
                 logger.warning(f"LLM evaluation failed ({exc}); seamlessly falling back to deterministic rules.")
 
         # Fallback to deterministic rules
-        return self._evaluate_with_fallback(request, is_verified_swap)
+        response = self._evaluate_with_fallback(request, is_verified_swap)
+        return self._apply_socratic_guardrails(response, request, is_verified_swap)
+
+    def _apply_socratic_guardrails(
+        self,
+        response: LLMEvaluationResponse,
+        request: LLMEvaluationRequest,
+        is_verified_swap: bool,
+    ) -> LLMEvaluationResponse:
+        """
+        Enforce Socratic ITS accuracy guardrails:
+        1. Correct-Answer-Trap check: if a conceptual explanation ('why'/'how'/'explain')
+           is marked correct with very terse non-code prose, attach a targeted follow-up
+           to verify true causal understanding.
+        2. Non-disclosure / Socratic prompting: ensure failed attempts always guide with a
+           next-step probing question rather than leaving the student at a dead end.
+        """
+        resp_text = (request.student_response or "").strip()
+        q_lower = (request.question or "").lower()
+        word_count = len(resp_text.split())
+        asks_why_or_how = any(kw in q_lower for kw in ("why", "how", "explain", "what happens"))
+        looks_like_code = ("=" in resp_text) or ("def " in resp_text) or ("for " in resp_text)
+
+        if (
+            response.is_correct
+            and not is_verified_swap
+            and not looks_like_code
+            and asks_why_or_how
+            and word_count < 6
+            and not response.follow_up_challenge
+        ):
+            response.confidence_score = min(response.confidence_score, 0.8)
+            response.follow_up_challenge = (
+                "Quick check to lock this in: walk through the exact sequence in memory step-by-step "
+                "using a concrete value (for example x = 10)."
+            )
+        elif not response.is_correct and not response.follow_up_challenge:
+            response.follow_up_challenge = (
+                "Trace the first line carefully: what value is bound to each variable right before it runs?"
+            )
+        return response
 
     def _check_logic_invariants(self, request: LLMEvaluationRequest) -> bool:
         """Check if student's answer fulfills pure computational logic (e.g. variable swapping)."""

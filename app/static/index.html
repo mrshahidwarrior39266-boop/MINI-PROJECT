@@ -37,48 +37,45 @@
   <!-- ========================================================================= -->
   <!-- 1. TOP TITLEBAR (All Milestones Prominently Accessible)                    -->
   <!-- ========================================================================= -->
-  <header class="h-10 bg-[#111113] border-b border-codex-border px-4 flex items-center justify-between text-xs text-codex-secondary font-mono z-50">
-    <div class="flex items-center space-x-3">
-      <!-- Mac/Window Controls -->
-      <div class="flex items-center space-x-1.5">
-        <span class="w-3 h-3 rounded-full bg-[#ff5f56] inline-block opacity-80 hover:opacity-100 transition cursor-pointer"></span>
-        <span class="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block opacity-80 hover:opacity-100 transition cursor-pointer"></span>
-        <span class="w-3 h-3 rounded-full bg-[#27c93f] inline-block opacity-80 hover:opacity-100 transition cursor-pointer"></span>
+  <header class="h-11 bg-[#111113] border-b border-codex-border px-4 flex items-center justify-between text-xs text-codex-secondary font-mono z-50 shrink-0">
+    <div class="flex items-center space-x-3 min-w-0 flex-1 mr-3">
+      <!-- App Brand -->
+      <div class="flex items-center space-x-2 text-codex-text font-sans font-semibold text-xs cursor-pointer hover:text-white transition shrink-0" onclick="showView('home')">
+        <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#38bdf8]"></span>
+        <span class="tracking-wider text-white">ARCHALEARN</span>
       </div>
 
-      <!-- App Title Dropdown -->
-      <div class="flex items-center space-x-1 pl-3 text-codex-text font-sans font-medium text-xs cursor-pointer hover:text-white transition" onclick="showView('home')">
-        <span class="font-bold tracking-wider text-cyan-400">ARCHALEARN</span>
-        <svg class="w-3.5 h-3.5 text-codex-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-      </div>
-
-      <!-- Milestone Navigation Links -->
-      <nav class="hidden md:flex items-center space-x-4 pl-4 text-codex-secondary text-xs font-sans">
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('home')">Overview</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('lessons')">Lessons &amp; Video</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('dag')">Curriculum DAG (M4)</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('plan')">Daily Plan (M4)</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('socratic')">Socratic Lab (M1)</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('ram')">Hardware RAM (M1)</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('rag')">Knowledge RAG (M3)</span>
-        <span class="hover:text-white cursor-pointer transition" onclick="showView('audit')">Ledger Audit (M2)</span>
+      <!-- Student-Friendly Navigation Tabs -->
+      <nav class="flex items-center space-x-1 pl-2 text-codex-secondary text-xs font-sans whitespace-nowrap overflow-x-auto no-scrollbar min-w-0">
+        <button data-nav-view="home" class="nav-tab active hover:text-white cursor-pointer" onclick="showView('home')">Overview</button>
+        <button data-nav-view="lessons" class="nav-tab hover:text-white cursor-pointer" onclick="showView('lessons')">Lessons</button>
+        <button data-nav-view="dag" class="nav-tab hover:text-white cursor-pointer" onclick="showView('dag')">Skill Map</button>
+        <button data-nav-view="plan" class="nav-tab hover:text-white cursor-pointer" onclick="showView('plan')">Daily Plan</button>
+        <button data-nav-view="socratic" class="nav-tab hover:text-white cursor-pointer" onclick="showView('socratic')">Tutor Chat</button>
+        <button data-nav-view="ram" class="nav-tab hover:text-white cursor-pointer" onclick="showView('ram')">Memory Lab</button>
+        <button data-nav-view="rag" class="nav-tab hover:text-white cursor-pointer" onclick="showView('rag')">Study Notes</button>
+        <button data-nav-view="audit" class="nav-tab hover:text-white cursor-pointer" onclick="showView('audit')">Transcript</button>
       </nav>
     </div>
 
-    <!-- Right Telemetry -->
-    <div class="flex items-center space-x-3 text-xs">
-      <button onclick="toggleEvaluatorMode()" id="header-eval-mode-btn" title="Click to toggle between Offline Fallback and LLM RAG Grounded"
-        class="hidden sm:flex items-center space-x-1.5 text-cyan-400 bg-cyan-950/40 hover:bg-cyan-950/80 border border-cyan-800/40 px-2.5 py-0.5 rounded-full text-[11px] font-mono transition cursor-pointer">
-        <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-        <span id="header-eval-mode-text">Offline Fallback</span>
+    <!-- Theme Toggle + Clean Student Profile Pill -->
+    <div class="flex items-center space-x-2 text-xs shrink-0 whitespace-nowrap">
+      <button id="theme-toggle-btn" onclick="toggleTheme()" title="Switch Light / Dark Theme" aria-label="Toggle color theme"
+        class="w-7 h-7 rounded-full bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white flex items-center justify-center transition cursor-pointer">
+        <svg id="theme-icon-moon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+        <svg id="theme-icon-sun" class="w-3.5 h-3.5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
       </button>
-      <div class="hidden sm:flex items-center space-x-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 px-2.5 py-0.5 rounded-full text-[11px] font-mono">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-        <span>369 tests certified</span>
-      </div>
-      <span class="text-codex-muted text-[11px] font-mono cursor-pointer hover:text-white" onclick="openStudentModal()" id="top-learner-label">Shahid (stu_shahid)</span>
+      <button onclick="openStudentModal()" title="Switch Profile or Settings"
+        class="flex items-center space-x-2 px-2.5 py-1 rounded-full bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-text transition cursor-pointer">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span class="text-[11px] font-sans font-medium truncate max-w-[96px] sm:max-w-[140px]" id="top-learner-label">Student</span>
+        <svg class="w-3 h-3 text-codex-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+      </button>
     </div>
   </header>
+
+  <!-- Non-blocking Toast Notification Stack -->
+  <div id="toast-container" class="fixed top-14 right-4 z-[120] flex flex-col space-y-2 pointer-events-none"></div>
 
   <!-- ========================================================================= -->
   <!-- 2. MAIN APPLICATION WORKSPACE                                             -->
@@ -92,31 +89,31 @@
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
         </button>
-        <button id="nav-btn-lessons" onclick="showView('lessons')" title="Lessons &amp; Animated Video Explainer"
+        <button id="nav-btn-lessons" onclick="showView('lessons')" title="Lessons &amp; Video Explainer"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
         </button>
-        <button id="nav-btn-dag" onclick="showView('dag')" title="Curriculum DAG Graph Traversal (Milestone 4)"
+        <button id="nav-btn-dag" onclick="showView('dag')" title="Skill Map"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
         </button>
-        <button id="nav-btn-plan" onclick="showView('plan')" title="30/60/10 Daily Plan (Milestone 4)"
+        <button id="nav-btn-plan" onclick="showView('plan')" title="Daily Study Plan"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
         </button>
-        <button id="nav-btn-socratic" onclick="showView('socratic')" title="Socratic Dialogue &amp; Misconceptions (Milestone 1)"
+        <button id="nav-btn-socratic" onclick="showView('socratic')" title="Tutor Chat"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
         </button>
-        <button id="nav-btn-ram" onclick="showView('ram')" title="Hardware Memory Model (Milestone 1 &amp; 2)"
+        <button id="nav-btn-ram" onclick="showView('ram')" title="Memory Lab"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"></path></svg>
         </button>
-        <button id="nav-btn-rag" onclick="showView('rag')" title="Dynamic RAG &amp; Vector Citations (Milestone 3)"
+        <button id="nav-btn-rag" onclick="showView('rag')" title="Study Notes"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
         </button>
-        <button id="nav-btn-audit" onclick="showView('audit')" title="Cryptographic SHA-256 Ledger (Milestone 2)"
+        <button id="nav-btn-audit" onclick="showView('audit')" title="Learning Transcript"
           class="w-8 h-8 rounded-lg flex items-center justify-center text-codex-secondary hover:text-white hover:bg-codex-card transition smooth-fade">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
         </button>
@@ -137,48 +134,48 @@
           <span>8 UNITS</span>
         </div>
 
-        <!-- Tutor Policy Recommendation Banner (Milestone 1) -->
-        <div id="tutor-policy-banner" class="mb-3 p-2.5 rounded-xl bg-[#14151a] border border-cyan-500/30 text-xs space-y-1.5 shadow-sm">
+        <!-- Next Recommended Action Banner -->
+        <div id="tutor-policy-banner" class="mb-3 p-2.5 rounded-xl bg-[#14151a] border border-cyan-500/30 text-xs space-y-1.5 shadow-sm card-lift">
           <div class="flex items-center justify-between text-[10px] font-mono">
             <span class="text-cyan-400 font-bold uppercase tracking-wider flex items-center space-x-1" id="tutor-action-badge">
               <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-              <span>INTRODUCE</span>
+              <span>UP NEXT</span>
             </span>
-            <span class="text-zinc-500" id="tutor-prereq-badge">Target Ready</span>
+            <span class="text-zinc-500" id="tutor-prereq-badge">Ready</span>
           </div>
           <div class="text-white font-medium text-xs truncate" id="tutor-target-title">Variables and Assignment</div>
           <p class="text-[10px] text-zinc-400 line-clamp-2 leading-relaxed" id="tutor-rationale-text">
-            Tutor policy recommends starting with root variables before advanced structures.
+            Start with root concepts before unlocking the next chapters.
           </p>
           <button onclick="launchTutorRecommendation()" class="w-full py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono transition flex items-center justify-center space-x-1 cursor-pointer">
-            <span>Follow Policy</span>
+            <span>Continue Learning</span>
             <span>➔</span>
           </button>
         </div>
 
-        <!-- 4-Bucket Frontier Summary Counters (Milestone 1 & 4) -->
+        <!-- 4-Bucket Progress Summary -->
         <div class="grid grid-cols-4 gap-1 mb-3 text-center font-mono text-[9px]">
-          <div class="p-1 rounded bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 cursor-pointer" onclick="showView('dag')" title="Mastered (>=70%)">
+          <div class="p-1 rounded bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 cursor-pointer card-lift" onclick="showView('dag')" title="Mastered (>=70%)">
             <div id="frontier-count-mastered" class="font-bold text-xs">0</div>
-            <div>Mastered</div>
+            <div>Done</div>
           </div>
-          <div class="p-1 rounded bg-cyan-950/40 border border-cyan-800/40 text-cyan-400 cursor-pointer" onclick="showView('dag')" title="In Progress (<70%)">
+          <div class="p-1 rounded bg-cyan-950/40 border border-cyan-800/40 text-cyan-400 cursor-pointer card-lift" onclick="showView('dag')" title="In Progress (<70%)">
             <div id="frontier-count-progress" class="font-bold text-xs">0</div>
-            <div>Progress</div>
+            <div>Active</div>
           </div>
-          <div class="p-1 rounded bg-amber-950/40 border border-amber-800/40 text-amber-400 cursor-pointer" onclick="showView('dag')" title="Ready to Learn">
+          <div class="p-1 rounded bg-amber-950/40 border border-amber-800/40 text-amber-400 cursor-pointer card-lift" onclick="showView('dag')" title="Ready to Learn">
             <div id="frontier-count-ready" class="font-bold text-xs">1</div>
             <div>Ready</div>
           </div>
-          <div class="p-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-pointer" onclick="showView('dag')" title="Locked Behind Prereqs">
+          <div class="p-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-pointer card-lift" onclick="showView('dag')" title="Locked Behind Prerequisites">
             <div id="frontier-count-locked" class="font-bold text-xs">7</div>
             <div>Locked</div>
           </div>
         </div>
 
         <button onclick="showView('plan')" class="w-full mb-3 py-1.5 px-3 bg-codex-card hover:bg-codex-hover border border-codex-border rounded-lg text-xs font-medium text-codex-text flex items-center justify-between transition cursor-pointer">
-          <span>Start Daily Plan</span>
-          <span class="text-codex-muted text-[11px] font-mono">30/60/10</span>
+          <span>Today's Study Plan</span>
+          <span class="text-cyan-400 text-[10px] font-mono">10 Drills</span>
         </button>
 
         <!-- Concept Tree with Lock State -->
@@ -187,20 +184,20 @@
         </div>
       </div>
 
-      <!-- Ledger Hash -->
+      <!-- Verified Progress Transcript Link -->
       <div class="mt-4 pt-3 border-t border-codex-border px-1">
         <div onclick="showView('audit')" class="cursor-pointer group">
           <div class="flex items-center justify-between text-[11px] text-codex-secondary mb-0.5">
-            <span class="group-hover:text-white transition">SHA-256 Ledger</span>
+            <span class="group-hover:text-white transition">Progress Certificate</span>
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
           </div>
-          <div class="text-[10px] font-mono text-codex-muted truncate" id="sidebar-fingerprint">86C09D8BB6567BD0</div>
+          <div class="text-[10px] font-mono text-codex-muted truncate" id="sidebar-fingerprint">Verified Seal</div>
         </div>
       </div>
     </aside>
 
     <!-- 2C. DYNAMIC WORKSPACE VIEWS -->
-    <main class="flex-1 flex flex-col overflow-hidden relative pb-36">
+    <main class="flex-1 flex flex-col overflow-hidden relative pb-20">
 
       <!-- =================================================================== -->
       <!-- VIEW 1: HERO OVERVIEW                                               -->
@@ -222,17 +219,17 @@
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full pt-2">
-            <div onclick="showView('lessons')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border hover:bg-codex-hover hover:border-codex-borderFocus cursor-pointer transition text-left">
-              <h3 class="text-xs font-medium text-codex-text">Lessons &amp; Video</h3>
-              <p class="text-[11px] text-codex-secondary mt-1">Explainer videos + interactive runtime simulator.</p>
+            <div onclick="showView('lessons')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border card-lift cursor-pointer text-left">
+              <h3 class="text-xs font-medium text-codex-text">Interactive Lessons</h3>
+              <p class="text-[11px] text-codex-secondary mt-1">Watch short visual explainers and check understanding.</p>
             </div>
-            <div onclick="showView('dag')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border hover:bg-codex-hover hover:border-codex-borderFocus cursor-pointer transition text-left">
-              <h3 class="text-xs font-medium text-codex-text">Curriculum DAG</h3>
-              <p class="text-[11px] text-codex-secondary mt-1">Topological ordering &amp; frontier traversal.</p>
+            <div onclick="showView('dag')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border card-lift cursor-pointer text-left">
+              <h3 class="text-xs font-medium text-codex-text">Skill Map</h3>
+              <p class="text-[11px] text-codex-secondary mt-1">See your learning path and unlock the next chapters.</p>
             </div>
-            <div onclick="showView('plan')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border hover:bg-codex-hover hover:border-codex-borderFocus cursor-pointer transition text-left">
-              <h3 class="text-xs font-medium text-codex-text">Daily Plan</h3>
-              <p class="text-[11px] text-codex-secondary mt-1">30% Review, 60% Frontier, 10% Synthesis.</p>
+            <div onclick="showView('plan')" class="p-3.5 rounded-xl bg-codex-card/80 border border-codex-border card-lift cursor-pointer text-left">
+              <h3 class="text-xs font-medium text-codex-text">Daily Study Plan</h3>
+              <p class="text-[11px] text-codex-secondary mt-1">Personalized practice: review, new skills &amp; challenges.</p>
             </div>
           </div>
 
@@ -244,19 +241,22 @@
       <!-- =================================================================== -->
       <section id="view-lessons" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-4">
         
-        <!-- Clean Chapter Header Breadcrumb Bar (No squashed horizontal text!) -->
-        <div class="flex items-center justify-between pb-2 border-b border-codex-border text-xs">
-          <div class="flex items-center space-x-2">
-            <span class="text-codex-muted font-mono">Curriculum /</span>
-            <span class="text-codex-text font-medium" id="lesson-breadcrumb-title">Chapter 1: Variables and Assignment</span>
+        <!-- Clean Chapter Header Breadcrumb Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-codex-border text-xs">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <button onclick="toggleMobileChaptersDrawer()" class="lg:hidden px-2 py-1 rounded bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white font-mono text-[11px] cursor-pointer">
+              Chapters
+            </button>
+            <span class="text-codex-muted font-mono hidden sm:inline">Curriculum /</span>
+            <span class="text-codex-text font-medium truncate" id="lesson-breadcrumb-title">Chapter 1: Variables and Assignment</span>
             <span class="font-mono text-[10px] px-2 py-0.5 rounded" id="lesson-status-pill">Unlocked</span>
           </div>
 
           <div class="flex items-center space-x-2 text-xs font-mono">
-            <button onclick="navPrevChapter()" id="btn-prev-chapter" class="px-2.5 py-1 rounded bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white transition">
+            <button onclick="navPrevChapter()" id="btn-prev-chapter" class="px-2.5 py-1 rounded bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white transition cursor-pointer">
               &lt; Prev Chapter
             </button>
-            <button onclick="navNextChapter()" id="btn-next-chapter" class="px-2.5 py-1 rounded bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white transition">
+            <button onclick="navNextChapter()" id="btn-next-chapter" class="px-2.5 py-1 rounded bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white transition cursor-pointer">
               Next Chapter &gt;
             </button>
           </div>
@@ -279,7 +279,7 @@
               <span id="locked-prereq-status" class="text-amber-400">0% / 70% Required</span>
             </div>
             <div class="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-              <div id="locked-prereq-bar" class="h-full bg-amber-400 rounded-full" style="width: 0%;"></div>
+              <div id="locked-prereq-bar" class="h-full bg-amber-400 rounded-full progress-fill" style="width: 0%;"></div>
             </div>
           </div>
           <button onclick="jumpToActiveFrontier()" class="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition">
@@ -310,19 +310,19 @@
             </div>
 
             <!-- Video Subtitle Narration Bar -->
-            <div class="px-5 py-3 video-subtitles text-xs leading-relaxed text-zinc-200 flex items-center justify-between space-x-4">
-              <div class="flex items-start space-x-2.5">
+            <div class="px-4 sm:px-5 py-3 video-subtitles text-xs leading-relaxed text-zinc-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div class="flex items-start space-x-2.5 min-w-0 flex-1">
                 <span class="text-cyan-400 font-mono text-[10px] uppercase tracking-wider shrink-0 mt-0.5">Narrator</span>
-                <p id="video-narration-text" class="text-xs text-zinc-200 font-sans"></p>
+                <p id="video-narration-text" class="text-xs text-zinc-200 font-sans min-w-0"></p>
               </div>
-              <button onclick="scrollToQuestion()" class="px-3 py-1 rounded bg-[#2a2a30] hover:bg-[#34343a] text-codex-secondary hover:text-white font-mono text-[11px] shrink-0 transition">
+              <button onclick="scrollToQuestion()" class="px-3 py-1 rounded bg-[#2a2a30] hover:bg-[#34343a] text-codex-secondary hover:text-white font-mono text-[11px] shrink-0 transition cursor-pointer">
                 Skip to Question &darr;
               </button>
             </div>
 
             <!-- Video Controls Bar -->
-            <div class="px-4 py-2 bg-[#17171a] border-t border-codex-border flex items-center justify-between text-xs">
-              <div class="flex items-center space-x-2">
+            <div class="px-4 py-2 bg-[#17171a] border-t border-codex-border flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
                 <button onclick="videoEngine.togglePlay()" id="btn-video-play" class="px-3.5 py-1 rounded bg-white text-black font-medium text-[11px] transition">
                   Play
                 </button>
@@ -357,10 +357,10 @@
                 </div>
               </div>
               <div class="flex items-center space-x-3 text-[11px] font-mono">
-                <button onclick="toggleHint()" id="btn-show-hint" class="text-amber-400/90 hover:text-amber-300 transition flex items-center space-x-1">
-                  <span>💡</span><span>Need a Hint?</span>
+                <button onclick="toggleHint()" id="btn-show-hint" class="text-amber-400/90 hover:text-amber-300 transition flex items-center space-x-1 cursor-pointer">
+                  <span>Need a Hint?</span>
                 </button>
-                <span class="text-codex-muted hidden sm:inline">Enforced Citations</span>
+                <span class="text-codex-muted hidden sm:inline">Verified Sources</span>
               </div>
             </div>
 
@@ -378,15 +378,12 @@
               
               <div class="flex items-center justify-between pt-1">
                 <div class="flex items-center space-x-2">
-                  <span class="text-[11px] font-mono text-codex-muted">Socratic Evaluator with RAG Provenance</span>
-                  <span class="text-[10px] font-mono text-zinc-500 hidden sm:inline">(Ctrl+Enter to evaluate)</span>
+                  <span class="text-[11px] font-mono text-codex-muted">Interactive Concept Checker</span>
+                  <span class="text-[10px] font-mono text-zinc-500 hidden sm:inline">(Ctrl+Enter to submit)</span>
                 </div>
                 <div class="flex items-center space-x-2">
-                  <button onclick="nextQuestion()" id="btn-skip-question" class="px-3 py-1.5 rounded-lg bg-[#24242a] hover:bg-[#2e2e36] text-zinc-400 hover:text-white text-xs font-mono transition">
-                    Skip to Next &rarr;
-                  </button>
-                  <button onclick="submitLessonAnswer()" id="lesson-submit-btn" class="px-4 py-1.5 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition">
-                    Evaluate Answer
+                  <button onclick="submitLessonAnswer()" id="lesson-submit-btn" class="px-4 py-1.5 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition cursor-pointer">
+                    Check Answer
                   </button>
                 </div>
               </div>
@@ -408,9 +405,9 @@
             <div class="lg:col-span-6 p-4 rounded-xl bg-[#121214] border border-codex-border space-y-2">
               <div class="flex items-center justify-between text-[11px] font-mono text-codex-muted">
                 <span>Python 3.13 Reference Syntax</span>
-                <button onclick="copyCode()" class="hover:text-white transition">Copy Code</button>
+                <button id="btn-copy-code" onclick="copyCode()" class="hover:text-white transition cursor-pointer">Copy Code</button>
               </div>
-              <pre class="text-xs font-mono text-cyan-200/90 overflow-x-auto leading-relaxed" id="lesson-code-block"></pre>
+              <pre class="text-xs font-mono text-cyan-200/90 overflow-x-auto whitespace-pre-wrap break-words leading-relaxed" id="lesson-code-block"></pre>
             </div>
           </div>
 
@@ -419,15 +416,15 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 3: CURRICULUM DAG & TOPOLOGICAL FRONTIER (Milestone 4)         -->
+      <!-- VIEW 3: SKILL MAP & LEARNING PATH                                   -->
       <!-- =================================================================== -->
       <section id="view-dag" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-5">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-base font-medium text-codex-text">Curriculum DAG &amp; Learning Frontier</h2>
-            <p class="text-xs text-codex-secondary mt-0.5">Topological traversal where Frontier: All Prerequisites &ge; 0.70, Target &lt; 0.70.</p>
+            <h2 class="text-base font-medium text-codex-text">Python Skill Map &amp; Unlock Path</h2>
+            <p class="text-xs text-codex-secondary mt-0.5">Master each chapter (70%+) to unlock the next skills in sequence.</p>
           </div>
-          <span class="text-xs font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/40 px-2.5 py-1 rounded-full">Kahn's Topological Sort</span>
+          <span class="text-xs font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/40 px-2.5 py-1 rounded-full">Guided Mastery Path</span>
         </div>
 
         <div id="dag-nodes-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -435,75 +432,74 @@
         </div>
 
         <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-2 text-xs">
-          <div class="font-mono text-codex-muted text-[11px] uppercase">Mathematical Frontier Invariant</div>
+          <div class="font-mono text-codex-muted text-[11px] uppercase">How Chapters Unlock</div>
           <p class="text-codex-secondary leading-relaxed">
-            The learning frontier guarantees cognitive pacing: concepts stay strictly locked until all prerequisite dependencies
-            reach the 0.70 mastery threshold, preventing learners from being overwhelmed by advanced topics.
+            New topics unlock automatically once all prerequisite chapters reach 70% mastery, ensuring strong fundamentals before moving forward.
           </p>
         </div>
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 4: DAILY 30/60/10 SESSION PLAN (Milestone 4)                   -->
+      <!-- VIEW 4: PERSONALIZED DAILY STUDY PLAN                               -->
       <!-- =================================================================== -->
       <section id="view-plan" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-5">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-base font-medium text-codex-text">30% Review / 60% Frontier / 10% Synthesis Daily Planner</h2>
-            <p class="text-xs text-codex-secondary mt-0.5">Ebbinghaus forgetting curve stability: M(t) = M₀ &middot; exp(-&Delta;t / S).</p>
+            <h2 class="text-base font-medium text-codex-text">Your Personalized Daily Study Plan</h2>
+            <p class="text-xs text-codex-secondary mt-0.5">Balanced 30% Review, 60% New Skills, and 10% Capstone Challenge.</p>
           </div>
-          <button onclick="refreshDailyPlan()" class="px-3 py-1.5 rounded-lg bg-codex-card hover:bg-codex-hover border border-codex-border text-xs text-codex-text font-mono transition">
-            Regenerate Schedule
+          <button onclick="refreshDailyPlan()" class="px-3 py-1.5 rounded-lg bg-codex-card hover:bg-codex-hover border border-codex-border text-xs text-codex-text font-mono transition cursor-pointer">
+            Refresh Plan
           </button>
         </div>
 
         <!-- 3 Ratio Breakdown Cards -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border">
+          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border card-lift">
             <div class="text-[11px] font-mono text-emerald-400">30% REVIEW</div>
-            <div class="text-sm font-medium text-codex-text mt-1" id="plan-review-count">3 Items</div>
-            <p class="text-[11px] text-codex-secondary mt-1">Decaying mastery reinforcement.</p>
+            <div class="text-sm font-medium text-codex-text mt-1" id="plan-review-count">0 Items</div>
+            <p class="text-[11px] text-codex-secondary mt-1">Reinforce past lessons before they fade.</p>
           </div>
-          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border">
-            <div class="text-[11px] font-mono text-amber-400">60% FRONTIER</div>
+          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border card-lift">
+            <div class="text-[11px] font-mono text-amber-400">60% NEW SKILLS</div>
             <div class="text-sm font-medium text-codex-text mt-1" id="plan-frontier-count">6 Items</div>
-            <p class="text-[11px] text-codex-secondary mt-1">Next unlocked frontier concepts.</p>
+            <p class="text-[11px] text-codex-secondary mt-1">Practice your currently unlocked chapters.</p>
           </div>
-          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border">
-            <div class="text-[11px] font-mono text-cyan-400">10% SYNTHESIS</div>
+          <div class="p-3.5 rounded-xl bg-codex-card border border-codex-border card-lift">
+            <div class="text-[11px] font-mono text-cyan-400">10% CHALLENGE</div>
             <div class="text-sm font-medium text-codex-text mt-1" id="plan-synthesis-count">1 Item</div>
-            <p class="text-[11px] text-codex-secondary mt-1">Multi-concept capstone challenges.</p>
+            <p class="text-[11px] text-codex-secondary mt-1">Combine multiple skills in one problem.</p>
           </div>
         </div>
 
         <!-- Agenda Schedule List -->
         <div class="space-y-2">
-          <div class="text-xs font-mono text-codex-muted tracking-wider">TODAY'S SCHEDULED DRILLS (10 ITEMS)</div>
+          <div class="text-xs font-mono text-codex-muted tracking-wider">TODAY'S PRACTICE ITEMS</div>
           <div id="plan-items-container" class="space-y-2 text-xs"></div>
         </div>
 
         <!-- Capstone Synthesis Challenges Section -->
         <div class="space-y-3 pt-2 border-t border-codex-border">
           <div class="flex items-center justify-between text-xs font-mono">
-            <span class="text-codex-muted tracking-wider uppercase font-bold text-[11px]">CAPSTONE SYNTHESIS CHALLENGES (Milestone 4 - 10%)</span>
-            <span class="text-cyan-400 text-[11px]">Multi-Concept Compound Evaluation</span>
+            <span class="text-codex-muted tracking-wider uppercase font-bold text-[11px]">CAPSTONE CODING CHALLENGES</span>
+            <span class="text-cyan-400 text-[11px]">Multi-Concept Practice</span>
           </div>
           <div id="synthesis-challenges-container" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs"></div>
         </div>
 
-        <!-- Spatiotemporal Ebbinghaus Memory Decay Simulator (Milestone 4) -->
+        <!-- Memory Retention Forecast -->
         <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3">
-          <div class="flex items-center justify-between text-xs font-mono">
-            <span class="text-amber-400 font-bold uppercase flex items-center space-x-1.5">
-              <span>📉</span><span>Spatiotemporal Ebbinghaus Memory Stability &amp; Decay Engine</span>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <span class="text-amber-400 font-bold uppercase">
+              7-Day Memory Retention Forecast
             </span>
-            <span class="text-zinc-400" id="decay-stability-label">Memory Stability: S = 2.0 days</span>
+            <span class="text-zinc-400" id="decay-stability-label">Stability: S = 2.0d</span>
           </div>
           <p class="text-xs text-codex-secondary">
-            Simulates retention decay over 7 days via <code class="text-zinc-300 font-mono">R(t) = exp(-t / S)</code>. Concepts decaying below 70% retention are automatically prioritized for daily spaced review.
+            Shows how well you will remember a topic over the next 7 days. Chapters below 70% are automatically added to your Daily Review.
           </p>
           <div class="flex items-center space-x-3 text-xs">
-            <label class="text-zinc-400 font-mono text-[11px]">Inspect Concept Retention:</label>
+            <label class="text-zinc-400 font-mono text-[11px]">Check Chapter:</label>
             <select id="decay-concept-select" onchange="loadConceptDecayCurve(this.value)" class="bg-[#18181c] border border-codex-border rounded px-2.5 py-1 text-xs text-white font-mono cursor-pointer"></select>
           </div>
           <div id="decay-projection-table-container" class="overflow-x-auto text-xs font-mono pt-1"></div>
@@ -511,16 +507,16 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 5: SOCRATIC DIALOGUE LAB (Milestone 1)                         -->
+      <!-- VIEW 5: TUTOR CHAT LAB                                              -->
       <!-- =================================================================== -->
       <section id="view-socratic" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-4">
         <div class="flex items-center justify-between pb-2 border-b border-codex-border">
           <div>
-            <h2 class="text-base font-medium text-codex-text">Socratic Dialogue &amp; Misconception Lab</h2>
-            <p class="text-xs text-codex-secondary">Conversational multi-turn tutor with catalog misconception diagnosis.</p>
+            <h2 class="text-base font-medium text-codex-text">Interactive Tutor Chat</h2>
+            <p class="text-xs text-codex-secondary">Work through concepts conversationally with instant feedback and guidance.</p>
           </div>
           <div class="flex items-center space-x-2">
-            <label class="text-[11px] font-mono text-zinc-400">Concept:</label>
+            <label class="text-[11px] font-mono text-zinc-400">Topic:</label>
             <select id="socratic-concept-select" onchange="switchSocraticConcept(this.value)" class="bg-[#18181c] border border-codex-border rounded px-2 py-1 text-xs text-white font-mono cursor-pointer"></select>
           </div>
         </div>
@@ -531,12 +527,12 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 6: HARDWARE RAM VISUALIZER & LOGIC VERIFIER (Milestone 1 & 2)  -->
+      <!-- VIEW 6: MEMORY LAB & SWAP CODE PLAYGROUND                           -->
       <!-- =================================================================== -->
       <section id="view-ram" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-5">
         <div>
-          <h2 class="text-base font-medium text-codex-text">Hardware RAM &amp; Pure Computational Logic Verifier</h2>
-          <p class="text-xs text-codex-secondary mt-0.5">Heap memory addresses, byte sizes, pointer swaps, and sandboxed AST execution.</p>
+          <h2 class="text-base font-medium text-codex-text">Visual Memory Lab &amp; Code Playground</h2>
+          <p class="text-xs text-codex-secondary mt-0.5">See how Python stores variables in RAM and test your own variable swap code live.</p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3" id="ram-boxes-container"></div>
@@ -544,68 +540,120 @@
         <!-- RAM Simulation Stepper -->
         <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3">
           <div class="flex items-center justify-between text-xs">
-            <span class="font-mono text-codex-text font-semibold flex items-center space-x-1.5">
-              <span>🔬</span><span>Variable Swap Hardware Simulation (RAM Pointer Model)</span>
+            <span class="font-mono text-codex-text font-semibold">
+              Step-by-Step Variable Swap Visualizer
             </span>
-            <span class="text-emerald-400 text-[11px] font-mono" id="swap-status-badge">Zero Data Loss</span>
+            <span class="text-emerald-400 text-[11px] font-mono" id="swap-status-badge">Safe Memory Swap</span>
           </div>
           <div class="h-56 rounded-lg grid-canvas border border-codex-border p-4 flex flex-col items-center justify-center space-y-4" id="swap-stage-viewport"></div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
             <div class="flex items-center space-x-1.5">
               <button onclick="setSwapStep(0)" id="swap-btn-0" class="px-2.5 py-1 rounded bg-[#2a2a30] text-codex-secondary hover:text-white font-mono text-[11px] transition cursor-pointer">Reset (Initial)</button>
-              <button onclick="prevSwapStep()" class="px-2.5 py-1 rounded bg-[#2a2a30] text-codex-secondary hover:text-white font-mono text-[11px] transition cursor-pointer">◀ Prev</button>
-              <button onclick="togglePlaySwapMovie()" id="btn-play-swap" class="px-3 py-1 rounded bg-white text-black font-semibold font-mono text-[11px] transition cursor-pointer">▶ Play</button>
-              <button onclick="nextSwapStep()" class="px-2.5 py-1 rounded bg-[#2a2a30] text-codex-secondary hover:text-white font-mono text-[11px] transition cursor-pointer">Next ▶</button>
+              <button onclick="prevSwapStep()" class="px-2.5 py-1 rounded bg-[#2a2a30] text-codex-secondary hover:text-white font-mono text-[11px] transition cursor-pointer">&lt; Prev</button>
+              <button onclick="togglePlaySwapMovie()" id="btn-play-swap" class="px-3 py-1 rounded bg-white text-black font-semibold font-mono text-[11px] transition cursor-pointer">Play</button>
+              <button onclick="nextSwapStep()" class="px-2.5 py-1 rounded bg-[#2a2a30] text-codex-secondary hover:text-white font-mono text-[11px] transition cursor-pointer">Next &gt;</button>
             </div>
             <p class="text-xs text-codex-secondary font-mono" id="swap-explanation-text"></p>
           </div>
         </div>
 
-        <!-- Pure Computational AST Logic Verifier Playground (Milestone 2) -->
+        <!-- Interactive Swap Code Checker -->
         <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3">
           <div class="flex items-center justify-between text-xs font-mono">
-            <span class="text-cyan-400 font-bold uppercase flex items-center space-x-1.5">
-              <span>⚙️</span><span>Pure Computational AST Logic Verifier Playground</span>
+            <span class="text-cyan-400 font-bold uppercase">
+              Test Your Variable Swap Code
             </span>
-            <span class="text-zinc-500 font-mono text-[10px]">Isolated State Verifier</span>
+            <span class="text-zinc-500 font-mono text-[10px]">Live Python Sandbox</span>
           </div>
           <p class="text-xs text-codex-secondary leading-relaxed">
-            Directly test code through Python's AST parser and isolated dictionary execution. Verifies variable swapping logic, state transitions, and fatal data loss detection independently of variable names or formatting.
+            Try swapping <code class="text-zinc-300">x</code> and <code class="text-zinc-300">y</code> using any variable names you like — we execute your code safely and show whether any value gets lost!
           </p>
           <div class="flex flex-wrap gap-2 text-xs font-mono">
             <button onclick="loadLogicPreset('swap_3step')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">
-              Preset: Safe 3-Step Swap
+              Example: 3-Step Swap
             </button>
             <button onclick="loadLogicPreset('tuple_unpack')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">
-              Preset: Tuple Unpacking
+              Example: Tuple Unpack
             </button>
             <button onclick="loadLogicPreset('flawed_overwrite')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">
-              Preset: Flawed Overwrite
+              Example: Common Bug
             </button>
           </div>
           <textarea id="logic-code-input" rows="3" placeholder="temp = x&#10;x = y&#10;y = temp"
             class="w-full bg-[#18181c] border border-codex-border rounded-lg p-3 text-xs text-white font-mono placeholder-zinc-600 focus:border-cyan-500"></textarea>
           <div class="flex items-center space-x-3">
             <button onclick="runASTLogicVerifier()" class="px-4 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
-              Verify AST Logic &amp; Memory Invariants ➔
+              Run &amp; Check Swap &rarr;
             </button>
           </div>
           <div id="logic-verifier-result" class="hidden p-3 rounded-lg text-xs font-mono"></div>
         </div>
+
+        <!-- Time-Travel AST Sandboxed Python Tracer (All Chapters) -->
+        <div id="live-tracer-section" class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3 card-lift">
+          <div class="flex items-center justify-between text-xs font-mono">
+            <span class="text-emerald-400 font-bold uppercase">
+              Live Step-by-Step Python Code Tracer
+            </span>
+            <span class="text-zinc-500 text-[10px]">AST Sandbox &bull; Time-Travel Debugger</span>
+          </div>
+          <p class="text-xs text-codex-secondary leading-relaxed">
+            Write or load any Python snippet (variables, lists, loops, functions) and step forward/backward line by line to watch stack frames, heap objects, and printed output update live.
+          </p>
+          <div class="flex flex-wrap gap-2 text-[11px] font-mono">
+            <button onclick="loadTracerPreset('rebinding')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">Variables &amp; Aliasing</button>
+            <button onclick="loadTracerPreset('lists')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">List Mutation</button>
+            <button onclick="loadTracerPreset('for_loop')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">For Loop + range()</button>
+            <button onclick="loadTracerPreset('functions')" class="px-2.5 py-1 rounded bg-[#1f1f24] hover:bg-[#2a2a30] text-zinc-300 border border-zinc-700/60 transition cursor-pointer">Function Call Stack</button>
+          </div>
+          <textarea id="tracer-code-input" rows="5" placeholder="x = 10&#10;y = x&#10;x = x + 5&#10;print(x, y)"
+            class="w-full bg-[#18181c] border border-codex-border rounded-lg p-3 text-xs text-white font-mono placeholder-zinc-600 focus:border-emerald-500"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button onclick="runCodeTracer()" class="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
+              Trace Execution &rarr;
+            </button>
+            <div id="tracer-controls" class="hidden flex items-center space-x-1.5 text-xs font-mono">
+              <button onclick="stepTracer(-1)" class="px-2.5 py-1 rounded bg-[#2a2a30] hover:bg-[#34343a] text-zinc-200 transition cursor-pointer">&lt; Prev Step</button>
+              <span id="tracer-step-badge" class="px-2.5 py-1 rounded bg-black/50 border border-zinc-700 text-cyan-300">Step 1 / 1</span>
+              <button onclick="stepTracer(1)" class="px-2.5 py-1 rounded bg-[#2a2a30] hover:bg-[#34343a] text-zinc-200 transition cursor-pointer">Next Step &gt;</button>
+            </div>
+          </div>
+          <div id="tracer-stage" class="hidden space-y-3 pt-2 border-t border-codex-border">
+            <div class="p-2.5 rounded-lg bg-[#141418] border border-cyan-500/30 font-mono text-xs flex items-center justify-between">
+              <span class="text-cyan-300" id="tracer-current-line">Line 1: ...</span>
+              <span class="text-[10px] text-zinc-400" id="tracer-frame-label">Frame: &lt;module&gt;</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono">
+              <div class="p-3 rounded-lg bg-[#141418] border border-codex-border space-y-1.5">
+                <div class="text-[10px] text-zinc-400 uppercase">Stack Variables</div>
+                <div id="tracer-vars-list" class="space-y-1"></div>
+              </div>
+              <div class="p-3 rounded-lg bg-[#141418] border border-codex-border space-y-1.5">
+                <div class="text-[10px] text-zinc-400 uppercase">Heap Memory Objects</div>
+                <div id="tracer-heap-list" class="space-y-1"></div>
+              </div>
+              <div class="p-3 rounded-lg bg-[#141418] border border-codex-border space-y-1.5">
+                <div class="text-[10px] text-zinc-400 uppercase">Console Output (stdout)</div>
+                <pre id="tracer-stdout-box" class="text-[11px] text-emerald-300 whitespace-pre-wrap break-words">(no output yet)</pre>
+              </div>
+            </div>
+          </div>
+          <div id="tracer-error-box" class="hidden p-3 rounded-lg text-xs font-mono bg-rose-950/40 border border-rose-500/40 text-rose-300"></div>
+        </div>
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 7: KNOWLEDGE RAG & INGESTION (Milestone 3)                     -->
+      <!-- VIEW 7: STUDY NOTES & REFERENCE SEARCH                              -->
       <!-- =================================================================== -->
       <section id="view-rag" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-5">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-base font-medium text-codex-text">Dynamic Knowledge Ingestion &amp; pgvector RAG</h2>
-            <p class="text-xs text-codex-secondary mt-0.5">Semantic heading chunking, LLM auto-linker, and enforced chunk citations.</p>
+            <h2 class="text-base font-medium text-codex-text">Study Notes &amp; Course Reference Library</h2>
+            <p class="text-xs text-codex-secondary mt-0.5">Search verified Python textbooks or add your own Markdown / PDF study notes.</p>
           </div>
           <div class="flex items-center space-x-2">
-            <button onclick="showPGVectorSchemaModal()" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-mono transition cursor-pointer">
-              🐘 pgvector DDL Specification
+            <button onclick="showPGVectorSchemaModal()" class="px-2.5 py-1 rounded-lg bg-codex-card hover:bg-codex-hover text-zinc-400 hover:text-zinc-200 border border-codex-border text-[11px] font-mono transition cursor-pointer">
+              DB Schema
             </button>
           </div>
         </div>
@@ -614,8 +662,8 @@
           <div class="lg:col-span-6 space-y-3">
             <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3">
               <div class="text-xs font-mono text-codex-secondary flex items-center justify-between">
-                <span>Dense Vector Retrieval Search (128-Dim)</span>
-                <span class="text-cyan-400 font-mono text-[10px]">Deterministic Semantic RAG</span>
+                <span>Search Course Library</span>
+                <span class="text-cyan-400 font-mono text-[10px]">Semantic Search</span>
               </div>
               <div class="flex items-center space-x-2">
                 <input id="rag-search-input" type="text" placeholder="e.g. how to prevent infinite while loops"
@@ -624,7 +672,7 @@
                 <button onclick="executeRAGSearch()" class="px-3 py-1.5 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition cursor-pointer">Search</button>
               </div>
               <div id="rag-results-container" class="space-y-2 text-xs">
-                <p class="text-codex-muted text-[11px]">Enter a query to test dense vector retrieval.</p>
+                <p class="text-codex-muted text-[11px]">Ask a question or enter a Python topic to find cited textbook passages.</p>
               </div>
             </div>
           </div>
@@ -632,23 +680,23 @@
           <div class="lg:col-span-6 space-y-3">
             <div class="p-4 rounded-xl bg-codex-card border border-codex-border space-y-3">
               <div class="flex items-center justify-between text-xs font-mono">
-                <span class="text-codex-secondary">Ingest Markdown / PDF Reference</span>
-                <span class="text-purple-400 text-[10px]">Auto-Linker Enabled</span>
+                <span class="text-codex-secondary">Add Your Study Notes</span>
+                <span class="text-purple-400 text-[10px]">Auto-Links to Chapters</span>
               </div>
               <div class="flex flex-wrap gap-2 text-xs font-mono">
                 <button onclick="loadSampleDoc('control_flow_and_data_structures.md')" class="px-2.5 py-1 rounded bg-[#202026] hover:bg-[#2c2c34] text-xs font-mono text-cyan-300 border border-cyan-500/30 transition cursor-pointer">
-                  📄 Load Sample Markdown
+                  Load Sample Markdown
                 </button>
                 <button onclick="loadSampleDoc('python_functions_reference.pdf')" class="px-2.5 py-1 rounded bg-[#202026] hover:bg-[#2c2c34] text-xs font-mono text-purple-300 border border-purple-500/30 transition cursor-pointer">
-                  📑 Load Sample PDF
+                  Load Sample PDF
                 </button>
               </div>
-              <input id="ingest-filename" type="text" placeholder="Title (e.g. loops_reference.md)"
+              <input id="ingest-filename" type="text" placeholder="Note filename (e.g. loops_notes.md)"
                 class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-1.5 text-xs text-codex-text placeholder-codex-muted focus:border-codex-borderFocus font-mono">
-              <textarea id="ingest-content" rows="5" placeholder="# Title&#10;## Section Heading&#10;Paste markdown content..."
+              <textarea id="ingest-content" rows="5" placeholder="# Title&#10;## Section Heading&#10;Paste your study notes here..."
                 class="w-full bg-[#18181c] border border-codex-border rounded-lg p-3 text-xs text-codex-text placeholder-codex-muted focus:border-codex-borderFocus font-mono"></textarea>
               <button onclick="executeIngestion()" class="w-full py-2 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition cursor-pointer">
-                Chunk, Link to DAG &amp; Index into Vector Store
+                Add Notes &amp; Link to Chapters
               </button>
               <div id="ingest-status-box" class="hidden p-3 rounded-lg text-xs font-mono space-y-2"></div>
             </div>
@@ -657,20 +705,20 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- VIEW 8: CRYPTOGRAPHIC LEDGER AUDIT (Milestone 2)                    -->
+      <!-- VIEW 8: VERIFIED TRANSCRIPT & PRACTICE HISTORY                      -->
       <!-- =================================================================== -->
       <section id="view-audit" class="view-panel hidden flex-1 flex flex-col overflow-y-auto p-6 space-y-5">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="text-base font-medium text-codex-text">SHA-256 Audit Ledger &amp; Cryptographic Proofs</h2>
-            <p class="text-xs text-codex-secondary mt-0.5">Append-only assessment history with a live SHA-256 fingerprint over recorded entries.</p>
+            <h2 class="text-base font-medium text-codex-text">Verified Progress Transcript &amp; History</h2>
+            <p class="text-xs text-codex-secondary mt-0.5">Review past answers, verify integrity, or export your completion transcript.</p>
           </div>
-          <div class="flex items-center space-x-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button onclick="runTamperVerification()" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-mono transition cursor-pointer">
-              🛡️ Verify Ledger Integrity
+              Verify Certificate
             </button>
             <button onclick="exportAuditReport()" class="px-3 py-1.5 rounded-lg bg-codex-card hover:bg-codex-hover border border-codex-border text-xs text-codex-text font-mono transition cursor-pointer">
-              📜 Export Transcript
+              Export Transcript
             </button>
             <button onclick="refreshAuditTrail()" class="px-3 py-1.5 rounded-lg bg-codex-card hover:bg-codex-hover border border-codex-border text-xs text-codex-text font-mono transition cursor-pointer">
               Refresh
@@ -682,16 +730,16 @@
 
         <div class="p-4 rounded-xl bg-codex-card border border-codex-border flex items-center justify-between text-xs">
           <div>
-            <div class="text-[10px] text-codex-muted font-mono uppercase">Assessment Ledger Root Fingerprint</div>
+            <div class="text-[10px] text-codex-muted font-mono uppercase">Verification Seal</div>
             <div class="text-sm font-mono text-cyan-300 mt-0.5" id="audit-main-fingerprint">Calculating...</div>
           </div>
           <div class="text-right font-mono text-[11px] text-codex-secondary">
-            Verified SHA-256 Chain
+            Tamper-Proof SHA-256
           </div>
         </div>
 
         <div class="space-y-2">
-          <div class="text-xs font-mono text-codex-muted tracking-wider">ASSESSMENT LEDGER ENTRIES</div>
+          <div class="text-xs font-mono text-codex-muted tracking-wider">RECENT PRACTICE HISTORY</div>
           <div id="audit-logs-container" class="space-y-2 text-xs"></div>
         </div>
       </section>
@@ -699,48 +747,23 @@
     </main>
 
     <!-- ===================================================================== -->
-    <!-- 3. FLOATING BOTTOM COCKPIT                                            -->
+    <!-- 3. SLIM QUICK-ASK BAR (Minimal footer footprint)                      -->
     <!-- ===================================================================== -->
-    <div class="absolute bottom-5 left-1/2 -translate-x-1/2 w-[90%] max-w-2xl z-40">
-      <div class="floating-cockpit rounded-2xl p-3 space-y-2 transition-all">
-        
-        <!-- Context Pills -->
-        <div class="flex items-center space-x-1.5 text-[11px] font-mono overflow-x-auto pb-0.5 scrollbar-none">
-          <span class="bg-[#2a2a30] text-codex-secondary px-2.5 py-0.5 rounded-md shrink-0">
-            Python 3.13
-          </span>
-          <span class="bg-[#2a2a30] text-codex-text px-2.5 py-0.5 rounded-md shrink-0 cursor-pointer hover:text-white" onclick="showView('lessons')">
-            <span id="cockpit-concept-pill">py.variables</span>
-          </span>
-          <span class="bg-[#2a2a30] text-codex-secondary px-2.5 py-0.5 rounded-md shrink-0 cursor-pointer" onclick="showView('plan')">
-            <span id="cockpit-phase-pill">Frontier Learning</span>
-          </span>
-        </div>
-
-        <!-- Input -->
-        <div class="flex items-center">
-          <input id="global-cockpit-input" type="text"
-            placeholder="Do anything, ask for an analogy, or type 'swap'..."
-            class="w-full bg-transparent text-xs text-codex-text placeholder-codex-muted focus:outline-none py-1"
-            onkeydown="if(event.key==='Enter') submitGlobalCockpit()">
-        </div>
-
-        <!-- Bottom Controls -->
-        <div class="flex items-center justify-between text-xs pt-1 border-t border-codex-border">
-          <div class="flex items-center space-x-2 text-[11px]">
-            <button onclick="showView('rag')" class="text-codex-secondary hover:text-white transition">+ Ingest</button>
-            <button onclick="requestAnalogyQuick()" class="text-codex-secondary hover:text-white transition">Analogy</button>
-            <button onclick="showView('ram')" class="text-codex-secondary hover:text-white transition">RAM Model</button>
-          </div>
-
-          <div class="flex items-center space-x-2">
-            <span class="text-[11px] text-codex-muted font-mono">Socratic RAG</span>
-            <button onclick="submitGlobalCockpit()" class="w-6 h-6 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center font-bold text-xs transition">
-              ↑
-            </button>
-          </div>
-        </div>
-
+    <div class="absolute bottom-3 left-1/2 -translate-x-1/2 w-[94%] max-w-xl z-40">
+      <div class="floating-cockpit rounded-full px-3.5 py-2 flex items-center space-x-2 transition-all">
+        <span class="hidden sm:inline-block bg-[#2a2a30] text-cyan-300 px-2.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 cursor-pointer hover:text-white transition" onclick="showView('lessons')" title="Active Chapter">
+          <span id="cockpit-concept-pill">py.variables</span>
+        </span>
+        <input id="global-cockpit-input" type="text"
+          placeholder="Quick answer, or jump to 'plan', 'memory', 'chat'..."
+          class="flex-1 bg-transparent text-xs text-codex-text placeholder-codex-muted focus:outline-none py-0.5 min-w-0"
+          onkeydown="if(event.key==='Enter') submitGlobalCockpit()">
+        <button onclick="requestAnalogyQuick()" title="View Analogy" class="text-[11px] text-codex-secondary hover:text-white transition px-1.5 shrink-0 cursor-pointer">
+          Analogy
+        </button>
+        <button onclick="submitGlobalCockpit()" class="w-6 h-6 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center font-bold text-xs transition shrink-0 cursor-pointer">
+          &uarr;
+        </button>
       </div>
     </div>
 
@@ -748,7 +771,7 @@
 
   <!-- Name Gate: shown on every open/refresh. A new name starts at 0%; an existing name resumes. -->
   <div id="nameGateModal" class="fixed inset-0 bg-codex-base z-[100] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
-    <form onsubmit="event.preventDefault(); submitNameGate();" class="bg-codex-card border border-codex-border rounded-xl max-w-md w-full p-6 space-y-4">
+    <form onsubmit="event.preventDefault(); submitNameGate();" class="bg-codex-card border border-codex-border rounded-xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
       <div class="space-y-1">
         <h2 id="name-gate-title" class="text-lg font-semibold text-white">Welcome to ArchaLearn</h2>
         <p class="text-xs text-codex-secondary leading-relaxed">
@@ -770,39 +793,50 @@
   </div>
 
   <!-- Student Switcher Modal -->
-  <div id="studentModal" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-codex-card border border-codex-border rounded-xl max-w-sm w-full p-5 space-y-3">
+  <div id="studentModal" role="dialog" aria-modal="true" aria-labelledby="studentModalTitle" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-sm w-full p-5 space-y-3 modal-pop">
       <div class="flex items-center justify-between">
-        <h3 class="text-xs font-semibold text-white">Learner Settings &amp; Profiles</h3>
+        <h3 id="studentModalTitle" class="text-xs font-semibold text-white">Your Profile &amp; Preferences</h3>
         <button onclick="hideModal('studentModal')" class="text-codex-muted hover:text-white text-base">&times;</button>
       </div>
-      <div id="modal-students-list" class="space-y-1.5 text-xs"></div>
+      <div id="modal-students-list" class="space-y-1.5 text-xs max-h-52 overflow-y-auto"></div>
       
-      <!-- Reset Progress & Evaluator Mode Controls -->
+      <!-- Reset & Optional Advanced Engine Toggle -->
       <div class="pt-3 border-t border-codex-border space-y-2">
-        <div class="flex items-center justify-between text-xs font-mono">
-          <span class="text-zinc-400">Evaluator Engine:</span>
-          <button id="modal-eval-mode-btn" onclick="toggleEvaluatorMode()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-cyan-300 border border-zinc-700 text-[11px] transition">
-            Offline Fallback
-          </button>
-        </div>
         <button onclick="resetStudentProgress()" class="w-full py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 text-xs font-mono transition cursor-pointer">
-          ↺ Reset Learner Progress to 0% (Beginner Mode)
+          ↺ Reset My Progress to 0%
         </button>
+        <details class="pt-1 text-[11px]" ontoggle="this.querySelector('summary').setAttribute('aria-expanded', String(this.open))">
+          <summary aria-expanded="false" class="text-zinc-500 hover:text-zinc-300 cursor-pointer font-mono select-none">Advanced Tutor Settings</summary>
+          <div class="mt-2 space-y-2">
+            <div class="flex items-center justify-between text-xs font-mono p-2 rounded bg-[#18181c] border border-codex-border">
+              <span class="text-zinc-400">Grading Mode:</span>
+              <button id="modal-eval-mode-btn" onclick="toggleEvaluatorMode()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-cyan-300 border border-zinc-700 text-[11px] transition cursor-pointer">
+                Offline Fallback
+              </button>
+            </div>
+            <div class="flex items-center justify-between text-xs font-mono p-2 rounded bg-[#18181c] border border-codex-border">
+              <span class="text-zinc-400">Workspace View:</span>
+              <button id="modal-view-mode-btn" onclick="togglePortfolioViewMode()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-emerald-300 border border-zinc-700 text-[11px] transition cursor-pointer">
+                Full Workspace
+              </button>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="flex justify-end pt-2 border-t border-codex-border">
-        <button onclick="hideModal('studentModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white">Close</button>
+        <button onclick="hideModal('studentModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white cursor-pointer">Close</button>
       </div>
     </div>
   </div>
 
-  <!-- pgvector Schema Modal (Milestone 3) -->
+  <!-- pgvector Schema Modal -->
   <div id="pgvectorModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-codex-card border border-codex-border rounded-xl max-w-2xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-2xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col modal-pop">
       <div class="flex items-center justify-between pb-2 border-b border-codex-border">
-        <h3 class="text-xs font-semibold text-white font-mono flex items-center space-x-2">
-          <span>🐘</span><span>PostgreSQL pgvector Schema &amp; HNSW Index Specification</span>
+        <h3 class="text-xs font-semibold text-white font-mono">
+          PostgreSQL pgvector Schema &amp; HNSW Index Specification
         </h3>
         <button onclick="hideModal('pgvectorModal')" class="text-codex-muted hover:text-white text-base">&times;</button>
       </div>
@@ -813,7 +847,7 @@
         <span class="text-[10px] font-mono text-zinc-500">128-dim cosine distance HNSW index (m=16, ef_construction=64)</span>
         <div class="flex items-center space-x-2">
           <button onclick="copyPGVectorDDL()" class="px-3 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-mono transition cursor-pointer">
-            📋 Copy DDL
+            Copy DDL
           </button>
           <button onclick="hideModal('pgvectorModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white cursor-pointer">Close</button>
         </div>
@@ -821,12 +855,12 @@
     </div>
   </div>
 
-  <!-- Transcript Export Modal (Milestone 2) -->
+  <!-- Transcript Export Modal -->
   <div id="transcriptModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-codex-card border border-codex-border rounded-xl max-w-3xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-3xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col modal-pop">
       <div class="flex items-center justify-between pb-2 border-b border-codex-border">
-        <h3 class="text-xs font-semibold text-white font-mono flex items-center space-x-2">
-          <span>📜</span><span>Cryptographic Academic Mastery Report (Markdown Transcript)</span>
+        <h3 class="text-xs font-semibold text-white font-mono">
+          Cryptographic Academic Mastery Report (Markdown Transcript)
         </h3>
         <button onclick="hideModal('transcriptModal')" class="text-codex-muted hover:text-white text-base">&times;</button>
       </div>
@@ -835,19 +869,19 @@
       </div>
       <div class="flex justify-between items-center pt-2 border-t border-codex-border">
         <button onclick="copyTranscriptMarkdown()" class="px-3 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs font-mono transition cursor-pointer">
-          📋 Copy Report Markdown
+          Copy Report Markdown
         </button>
         <button onclick="hideModal('transcriptModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white cursor-pointer">Close</button>
       </div>
     </div>
   </div>
 
-  <!-- Chunk Citation Inspection Modal (Milestone 3) -->
+  <!-- Chunk Citation Inspection Modal -->
   <div id="citationModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-codex-card border border-codex-border rounded-xl max-w-xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-xl w-full p-5 space-y-3 max-h-[85vh] flex flex-col modal-pop">
       <div class="flex items-center justify-between pb-2 border-b border-codex-border">
-        <h3 class="text-xs font-semibold text-cyan-400 font-mono flex items-center space-x-2">
-          <span>🔖</span><span id="citation-modal-chunk-id">Chunk Citation</span>
+        <h3 class="text-xs font-semibold text-cyan-400 font-mono">
+          <span id="citation-modal-chunk-id">Chunk Citation</span>
         </h3>
         <button onclick="hideModal('citationModal')" class="text-codex-muted hover:text-white text-base">&times;</button>
       </div>
@@ -857,6 +891,62 @@
       </div>
       <div class="flex justify-end pt-2 border-t border-codex-border">
         <button onclick="hideModal('citationModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Re-Login Memory Recall & Report Modal -->
+  <div id="recallModal" role="dialog" aria-modal="true" aria-labelledby="recall-modal-title" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-[90] flex items-center justify-center p-4">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-xl w-full p-5 space-y-4 max-h-[90vh] flex flex-col modal-pop">
+      <div class="flex items-center justify-between pb-2 border-b border-codex-border">
+        <div>
+          <span class="text-[10px] font-mono uppercase tracking-wider text-cyan-400">Daily Memory Recall</span>
+          <h3 id="recall-modal-title" class="text-sm font-semibold text-white">Welcome Back — Quick Recall Check</h3>
+        </div>
+        <button onclick="skipRecallCheck()" class="text-codex-muted hover:text-white text-base cursor-pointer">&times;</button>
+      </div>
+
+      <!-- Phase 1: Question -->
+      <div id="recall-question-phase" class="space-y-3 overflow-y-auto">
+        <p class="text-xs text-codex-secondary" id="recall-context-summary"></p>
+        <div class="p-3.5 rounded-xl bg-[#18181c] border border-cyan-500/30 space-y-1.5">
+          <div class="text-[10px] font-mono text-cyan-400 uppercase" id="recall-concept-badge">Topic</div>
+          <p class="text-xs text-white font-medium leading-relaxed" id="recall-question-prompt"></p>
+        </div>
+        <div id="recall-hint-row" class="hidden p-2.5 rounded-lg bg-amber-950/20 border border-amber-500/30 text-[11px] text-amber-300 font-mono"></div>
+        <textarea id="recall-answer-input" rows="3" placeholder="Explain in your own words to verify retention..."
+          class="w-full bg-[#18181c] border border-codex-border rounded-lg p-3 text-xs text-white placeholder-codex-muted focus:border-cyan-500"></textarea>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button type="button" onclick="skipRecallCheck()" class="px-3 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-xs font-mono text-codex-secondary hover:text-white transition cursor-pointer">
+            Skip to Lesson
+          </button>
+          <button id="recall-submit-btn" type="button" onclick="submitRecallAnswer()" class="px-4 py-1.5 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition cursor-pointer">
+            Check Recall &amp; Create Report
+          </button>
+        </div>
+      </div>
+
+      <!-- Phase 2: Graded Result & Generated Report -->
+      <div id="recall-report-phase" class="hidden space-y-3 overflow-y-auto">
+        <div id="recall-result-banner" class="p-3 rounded-xl border text-xs space-y-1"></div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono text-[11px]" id="recall-report-stats"></div>
+        <div class="space-y-1">
+          <div class="text-[10px] font-mono text-codex-muted uppercase">Session Recall &amp; Mastery Report (Markdown)</div>
+          <pre id="recall-report-markdown" class="text-[11px] font-mono text-zinc-200 bg-black/50 p-3 rounded-lg border border-zinc-800 max-h-48 overflow-y-auto whitespace-pre-wrap select-text"></pre>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-codex-border">
+          <div class="flex items-center space-x-2">
+            <button type="button" onclick="copyRecallReport(this)" class="px-3 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-xs font-mono text-cyan-300 transition cursor-pointer">
+              Copy Report
+            </button>
+            <button type="button" onclick="downloadRecallReport()" class="px-3 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-xs font-mono text-emerald-300 transition cursor-pointer">
+              Download .md
+            </button>
+          </div>
+          <button type="button" onclick="skipRecallCheck()" class="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black text-xs font-semibold transition cursor-pointer">
+            Continue Studying &rarr;
+          </button>
+        </div>
       </div>
     </div>
   </div>

@@ -4,6 +4,7 @@ Runs an LLM extraction pass on unlinked document chunks to map them
 into the curriculum DAG concepts with structured confidence, rationale, and takeaways.
 """
 import json
+import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -42,14 +43,13 @@ class ConceptLinkerService:
         # Attempt structured output via LLM client
         if self.llm_client:
             try:
-                result: ConceptLinkageResult = self.llm_client.generate_structured(
+                result: ConceptLinkageResult = self.llm_client.complete_structured(
                     prompt=prompt,
                     response_model=ConceptLinkageResult,
                     system_prompt=(
                         "You are an expert curriculum architect. Your role is to analyze pedagogical "
                         "textbook chunks and link them to the authoritative concept nodes in the curriculum DAG."
                     ),
-                    temperature=0.0,
                 )
                 # Verify that returned primary_concept_id exists in graph
                 if result.primary_concept_id and result.primary_concept_id in self.concepts:
@@ -118,7 +118,7 @@ TASK:
                 "data type", "integer", "float", "string", "boolean", "type",
                 "str", "int", "float", "bool", "type conversion",
             ],
-            "py.operators": [
+            "py.operators_expressions": [
                 "operator", "arithmetic", "modulo", "floor division", "//", "%",
                 "precedence", "comparison", "equality", "==", "!=",
             ],
@@ -147,10 +147,22 @@ TASK:
         for cid, keywords in keyword_map.items():
             if cid not in self.concepts:
                 continue
-            matched = sum(1 for kw in keywords if kw in text)
-            # Give extra weight to keywords appearing in headings
             h_text = " ".join(chunk.heading_path).lower()
-            h_matched = sum(2 for kw in keywords if kw in h_text)
+            matched = 0
+            h_matched = 0
+            for kw in keywords:
+                cleaned = kw.strip()
+                if cleaned.isalpha():
+                    pattern = rf"\b{re.escape(cleaned)}\b"
+                    if re.search(pattern, text):
+                        matched += 1
+                    if re.search(pattern, h_text):
+                        h_matched += 2
+                else:
+                    if kw in text:
+                        matched += 1
+                    if kw in h_text:
+                        h_matched += 2
             scores[cid] = (matched + h_matched) / (len(keywords) + 2)
 
         best_cid = max(scores, key=scores.get) if scores else "py.variables"

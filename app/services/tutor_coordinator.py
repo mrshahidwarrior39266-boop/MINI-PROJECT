@@ -204,6 +204,7 @@ class TutorCoordinator:
         concept_id: str,
         question: str,
         student_response: str,
+        force_fallback: bool = False,
     ) -> Dict[str, Any]:
         """Milestone 2 Socratic Evaluation: Combines dense RAG, LLM reasoning, and math mastery."""
         concept = self.graph_service.concepts.get(concept_id)
@@ -219,7 +220,7 @@ class TutorCoordinator:
             student_preference=self.student_service.profile.explanation_preference,
         )
 
-        eval_response: LLMEvaluationResponse = self.evaluator.evaluate(req)
+        eval_response: LLMEvaluationResponse = self.evaluator.evaluate(req, force_fallback=force_fallback)
 
         # Update mathematical mastery state using the evidence-based formula
         process_res = self.process_student_eval(

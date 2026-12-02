@@ -15,6 +15,7 @@ const state = {
   frontier: { ready: [], in_progress: [], mastered: [], locked: [] },
   recommendation: null,
   evaluatorMode: 'rule_fallback',
+  llmAvailable: false,
   lessons: {},
   auditHash: '',
   swapStep: 1,
@@ -23,6 +24,8 @@ const state = {
   socraticQuestion: '',
   conceptQuestions: [],
   currentQuestionIdx: 0,
+  sessionCursor: { question_indexes: {}, consecutive_failures: {}, last_active_concept: null },
+  loadedSamplePdf: null,
 };
 
 function escapeHtml(str) {
@@ -35,10 +38,57 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function showToast(message, tone = 'info') {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const palette = {
+    success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+    warning: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
+    error: 'bg-rose-950/90 border-rose-500/50 text-rose-200',
+    info: 'bg-[#1c1d24]/95 border-cyan-500/40 text-cyan-100',
+  }[tone] || 'bg-[#1c1d24]/95 border-codex-border text-zinc-100';
+
+  const toast = document.createElement('div');
+  toast.className = `toast-enter pointer-events-auto px-3.5 py-2 rounded-xl border backdrop-blur-md shadow-xl text-xs font-sans flex items-center space-x-2 max-w-xs ${palette}`;
+  toast.innerText = message;
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    toast.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateX(12px)';
+    setTimeout(() => toast.remove(), 260);
+  }, 3000);
+}
+
+async function copyTextWithFeedback(text, btnEl, defaultText) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (err) {
+    const helper = document.createElement('textarea');
+    helper.value = text;
+    helper.setAttribute('readonly', '');
+    helper.style.position = 'fixed';
+    helper.style.opacity = '0';
+    document.body.appendChild(helper);
+    helper.select();
+    document.execCommand('copy');
+    document.body.removeChild(helper);
+  }
+  showToast('Copied to clipboard!', 'success');
+  if (btnEl) {
+    const orig = defaultText || btnEl.innerText;
+    btnEl.innerText = '✓ Copied!';
+    setTimeout(() => { btnEl.innerText = orig; }, 1600);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 1. INITIALIZATION & LIFECYCLE
 // ---------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
+  applySavedTheme();
   initNameGate();
 });
 
@@ -89,6 +139,9 @@ async function submitNameGate() {
 
     hideModal('nameGateModal');
     await initializeApp();
+    if (!data.created && data.recall_challenge) {
+      maybeShowRecallModal(data.recall_challenge);
+    }
   } catch (err) {
     showError(err.message || 'Could not start or resume that learner.');
   } finally {
@@ -102,10 +155,21 @@ async function submitNameGate() {
 async function initializeApp() {
   await fetchSystemStatus();
   await fetchCurriculum();
+
+  const savedConcept = state.sessionCursor?.last_active_concept;
+  const recConcept = state.recommendation?.target_concept_id;
+  if (savedConcept && !isConceptLocked(savedConcept)) {
+    state.activeConcept = savedConcept;
+  } else if (recConcept && !isConceptLocked(recConcept)) {
+    state.activeConcept = recConcept;
+  }
+
   await loadLesson(state.activeConcept);
   await fetchRamState();
   initSwapStage();
   initSocraticLab();
+  applyViewModePreference();
+  loadTracerPreset('rebinding', false);
 
   // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to evaluate answer
   const lessonInput = document.getElementById('lesson-answer-input');
@@ -115,6 +179,14 @@ async function initializeApp() {
         e.preventDefault();
         submitLessonAnswer();
       }
+    });
+  }
+
+  // Clear tracked sample PDF binary mode if user edits textarea manually
+  const ingestArea = document.getElementById('ingest-content');
+  if (ingestArea) {
+    ingestArea.addEventListener('input', () => {
+      state.loadedSamplePdf = null;
     });
   }
 }
@@ -127,22 +199,22 @@ async function fetchSystemStatus() {
     state.frontier = data.frontier || { ready: [], in_progress: [], mastered: [], locked: [] };
     state.auditHash = data.ledger_audit?.fingerprint || 'unavailable';
     state.evaluatorMode = data.evaluator_mode || 'rule_fallback';
+    state.llmAvailable = Boolean(data.llm_available);
     state.recommendation = data.recommendation || null;
+    if (data.session_cursor) {
+      state.sessionCursor = data.session_cursor;
+    }
 
-    // Top header label
+    // Clean student header label (no raw internal student_id slug)
     const learnerLabel = document.getElementById('top-learner-label');
     if (learnerLabel && data.active_student) {
-      learnerLabel.innerText = `${data.active_student.name} (${data.active_student.student_id})`;
+      learnerLabel.innerText = data.active_student.name || 'Student';
     }
 
     // Evaluator mode badge
-    const isLLM = state.evaluatorMode === 'llm_rag_grounded';
-    const evalHeader = document.getElementById('header-eval-mode-text');
-    if (evalHeader) evalHeader.innerText = isLLM ? 'LLM RAG Grounded' : 'Offline Fallback';
-    const evalModalBtn = document.getElementById('modal-eval-mode-btn');
-    if (evalModalBtn) evalModalBtn.innerText = isLLM ? 'LLM RAG Grounded' : 'Offline Fallback';
+    syncEvaluatorModeUI();
 
-    // 4-Bucket Frontier Summary Counters (Milestone 1)
+    // 4-Bucket Frontier Summary Counters
     const fMastered = document.getElementById('frontier-count-mastered');
     if (fMastered) fMastered.innerText = (state.frontier.mastered || []).length;
     const fProgress = document.getElementById('frontier-count-progress');
@@ -152,29 +224,41 @@ async function fetchSystemStatus() {
     const fLocked = document.getElementById('frontier-count-locked');
     if (fLocked) fLocked.innerText = (state.frontier.locked || []).length;
 
-    // Tutor Policy Recommendation Banner (Milestone 1)
+    // Student-friendly Next Step Recommendation Banner
     if (state.recommendation) {
       const rec = state.recommendation;
+      const friendlyLabels = {
+        INTRODUCE: 'UP NEXT',
+        PRACTICE: 'KEEP GOING',
+        REMEDIATE: 'NEEDS REVIEW',
+        COMPLETE: 'ALL COMPLETE',
+      };
+      const friendlyAction = friendlyLabels[rec.action_type] || 'UP NEXT';
       const actionBadge = document.getElementById('tutor-action-badge');
       if (actionBadge) {
-        actionBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span><span>${escapeHtml(rec.action_type || 'INTRODUCE')}</span>`;
+        actionBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span><span>${escapeHtml(friendlyAction)}</span>`;
       }
       const targetTitle = document.getElementById('tutor-target-title');
       if (targetTitle) {
-        targetTitle.innerText = rec.target_concept_title || rec.target_concept_id || 'Next Concept';
+        targetTitle.innerText = rec.target_concept_title || rec.target_concept_id || 'Next Chapter';
       }
       const rationaleText = document.getElementById('tutor-rationale-text');
       if (rationaleText) {
-        rationaleText.innerText = rec.rationale || 'Adaptive tutor recommendation based on frontier dependencies.';
+        const title = rec.target_concept_title || 'this lesson';
+        rationaleText.innerText = rec.action_type === 'REMEDIATE'
+          ? `Let's clear up a misconception in "${title}" before moving ahead.`
+          : (rec.action_type === 'PRACTICE'
+              ? `Keep practicing "${title}" to reach 70% mastery and unlock the next topic.`
+              : `You're ready to start "${title}"!`);
       }
       const prereqBadge = document.getElementById('tutor-prereq-badge');
       if (prereqBadge) {
-        prereqBadge.innerText = rec.prerequisites_verified ? 'Prereqs Met' : 'Active Frontier';
+        prereqBadge.innerText = rec.prerequisites_verified ? 'Unlocked' : 'Active';
       }
     }
 
     const fingerprintLabel = document.getElementById('sidebar-fingerprint');
-    if (fingerprintLabel) fingerprintLabel.innerText = state.auditHash;
+    if (fingerprintLabel) fingerprintLabel.innerText = `Seal: ${String(state.auditHash).slice(0, 10)}`;
 
     const auditMainLabel = document.getElementById('audit-main-fingerprint');
     if (auditMainLabel) auditMainLabel.innerText = state.auditHash;
@@ -208,6 +292,17 @@ function launchTutorRecommendation() {
   }
 }
 
+function syncEvaluatorModeUI() {
+  const isLLM = state.evaluatorMode === 'llm_rag_grounded';
+  const label = isLLM
+    ? (state.llmAvailable ? 'LLM RAG Grounded' : 'LLM Mode (Rule Fallback)')
+    : 'Offline Fallback';
+  const evalHeader = document.getElementById('header-eval-mode-text');
+  if (evalHeader) evalHeader.innerText = label;
+  const evalModalBtn = document.getElementById('modal-eval-mode-btn');
+  if (evalModalBtn) evalModalBtn.innerText = label;
+}
+
 async function resetStudentProgress() {
   if (!confirm("Are you sure you want to reset this learner's progress to 0% (Beginner Mode)? All chapter masteries and audit records will reset.")) {
     return;
@@ -219,14 +314,21 @@ async function resetStudentProgress() {
       body: JSON.stringify({})
     });
     const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.message || 'Reset failed.');
+    state.sessionCursor = { question_indexes: {}, consecutive_failures: {}, last_active_concept: null };
     hideModal('studentModal');
     await fetchSystemStatus();
     await fetchCurriculum();
     await loadLesson('py.variables');
-    alert("Learner progress successfully reset to 0% (Beginner Mode). Chapter 1 is active, Chapters 2-8 are locked.");
+    initSocraticLab(true);
+    if (state.activeView === 'dag') renderDAGView();
+    if (state.activeView === 'plan') await refreshDailyPlan();
+    if (state.activeView === 'audit') await refreshAuditTrail();
+    if (state.activeView === 'socratic') renderSocraticLab();
+    showToast('Progress reset to 0%. Chapter 1 is ready!', 'info');
   } catch (err) {
     console.error("Error resetting student progress:", err);
-    alert("Could not reset learner progress: " + err.message);
+    showToast("Could not reset progress: " + err.message, 'error');
   }
 }
 
@@ -239,12 +341,10 @@ async function toggleEvaluatorMode() {
       body: JSON.stringify({ mode: nextMode })
     });
     const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.message || 'Could not change mode.');
     state.evaluatorMode = data.evaluator_mode || nextMode;
-    const isLLM = state.evaluatorMode === 'llm_rag_grounded';
-    const evalHeader = document.getElementById('header-eval-mode-text');
-    if (evalHeader) evalHeader.innerText = isLLM ? 'LLM RAG Grounded' : 'Offline Fallback';
-    const evalModalBtn = document.getElementById('modal-eval-mode-btn');
-    if (evalModalBtn) evalModalBtn.innerText = isLLM ? 'LLM RAG Grounded' : 'Offline Fallback';
+    state.llmAvailable = Boolean(data.llm_available);
+    syncEvaluatorModeUI();
   } catch (err) {
     console.error("Error toggling evaluator mode:", err);
   }
@@ -292,7 +392,7 @@ async function fetchCurriculum() {
         statusBadge = `<span class="text-[10px] font-mono text-cyan-400">${Math.round(c.mastery * 100)}%</span>`;
       } else {
         statusDot = 'bg-zinc-600';
-        statusBadge = `<span class="text-[10px] font-mono text-zinc-500 flex items-center space-x-1"><span>🔒</span><span>Locked</span></span>`;
+        statusBadge = `<span class="text-[10px] font-mono text-zinc-500">Locked</span>`;
         rowClass = 'text-zinc-500 hover:text-zinc-300 hover:bg-codex-card/50';
       }
 
@@ -343,12 +443,29 @@ function isConceptLocked(conceptId) {
 function showView(viewId) {
   state.activeView = viewId;
 
-  // Toggle view panels
+  // Toggle view panels with smooth entrance animation
   const panels = document.querySelectorAll('.view-panel');
-  panels.forEach(p => p.classList.add('hidden'));
+  panels.forEach(p => {
+    p.classList.add('hidden');
+    p.classList.remove('view-enter');
+  });
 
   const activePanel = document.getElementById(`view-${viewId}`);
-  if (activePanel) activePanel.classList.remove('hidden');
+  if (activePanel) {
+    activePanel.classList.remove('hidden');
+    // Force reflow so switching views always replays the entrance transition
+    void activePanel.offsetWidth;
+    activePanel.classList.add('view-enter');
+  }
+
+  // Update top nav active tab underline pill
+  document.querySelectorAll('.nav-tab[data-nav-view]').forEach(tab => {
+    if (tab.dataset.navView === viewId) {
+      tab.classList.add('active');
+    } else {
+      tab.classList.remove('active');
+    }
+  });
 
   // Update left slim icon rail active state
   const railBtns = document.querySelectorAll('aside button[id^="nav-btn-"]');
@@ -369,14 +486,25 @@ function showView(viewId) {
   if (viewId === 'audit') refreshAuditTrail();
   if (viewId === 'ram') fetchRamState();
   if (viewId === 'socratic') {
+    const socraticSelect = document.getElementById('socratic-concept-select');
+    if (socraticSelect && state.activeConcept) {
+      socraticSelect.value = state.activeConcept;
+    }
     initSocraticLab();
     renderSocraticLab();
   }
 }
 
 function showConceptLesson(conceptId) {
+  const sidebar = document.getElementById('curriculum-sidebar');
+  if (sidebar) sidebar.classList.remove('mobile-open');
   showView('lessons');
   loadLesson(conceptId);
+}
+
+function toggleMobileChaptersDrawer() {
+  const sidebar = document.getElementById('curriculum-sidebar');
+  if (sidebar) sidebar.classList.toggle('mobile-open');
 }
 
 // ---------------------------------------------------------------------------
@@ -428,7 +556,7 @@ async function loadLesson(conceptId) {
 
     if (statusPill) {
       statusPill.className = 'font-mono text-[10px] px-2 py-0.5 rounded bg-amber-950/60 text-amber-400 border border-amber-800/40';
-      statusPill.innerText = '🔒 Locked Chapter';
+      statusPill.innerText = 'Locked Chapter';
     }
 
     // Determine prerequisite information to explain the lock
@@ -520,8 +648,15 @@ async function loadLesson(conceptId) {
       }];
     }
 
-    state.currentQuestionIdx = 0;
+    const savedIdx = state.sessionCursor?.question_indexes?.[conceptId];
+    const maxIdx = Math.max(0, state.conceptQuestions.length - 1);
+    state.currentQuestionIdx =
+      typeof savedIdx === 'number' && savedIdx >= 0 && savedIdx <= maxIdx ? savedIdx : 0;
+    syncCursor(conceptId, state.currentQuestionIdx);
     displayCurrentQuestion();
+    if (state.currentQuestionIdx > 0) {
+      showToast(`Resumed at Question ${state.currentQuestionIdx + 1} of ${state.conceptQuestions.length}.`, 'info');
+    }
 
     // 3. Populate Reference Details
     const theoryEl = document.getElementById('lesson-theory');
@@ -566,8 +701,11 @@ function displayCurrentQuestion() {
 
   // Counter Pill
   const counterPill = document.getElementById('question-counter-pill');
+  const priorFailures = Number(state.sessionCursor?.consecutive_failures?.[q.id] || 0);
   if (counterPill) {
-    counterPill.innerText = `Question ${state.currentQuestionIdx + 1} of ${total}`;
+    counterPill.innerText = priorFailures > 0
+      ? `Question ${state.currentQuestionIdx + 1} of ${total} · Try #${priorFailures + 1}`
+      : `Question ${state.currentQuestionIdx + 1} of ${total}`;
   }
 
   // Prev / Next Mini Navigation Buttons
@@ -595,12 +733,16 @@ function displayCurrentQuestion() {
 
   const hintBox = document.getElementById('question-hint-box');
   if (hintBox) {
-    hintBox.classList.add('hidden');
+    if (priorFailures >= 2) {
+      hintBox.classList.remove('hidden');
+    } else {
+      hintBox.classList.add('hidden');
+    }
   }
 
   const hintBtn = document.getElementById('btn-show-hint');
   if (hintBtn) {
-    hintBtn.innerHTML = '<span>💡</span><span>Need a Hint?</span>';
+    hintBtn.innerText = priorFailures >= 2 ? 'Hide Hint' : 'Need a Hint?';
   }
 
   // Input Field
@@ -633,10 +775,27 @@ function toggleHint() {
   const isHidden = hintBox.classList.contains('hidden');
   if (isHidden) {
     hintBox.classList.remove('hidden');
-    if (hintBtn) hintBtn.innerHTML = '<span>💡</span><span>Hide Hint</span>';
+    if (hintBtn) hintBtn.innerText = 'Hide Hint';
   } else {
     hintBox.classList.add('hidden');
-    if (hintBtn) hintBtn.innerHTML = '<span>💡</span><span>Need a Hint?</span>';
+    if (hintBtn) hintBtn.innerText = 'Need a Hint?';
+  }
+}
+
+async function syncCursor(conceptId, questionIndex) {
+  if (!conceptId) return;
+  state.sessionCursor = state.sessionCursor || { question_indexes: {}, consecutive_failures: {}, last_active_concept: null };
+  state.sessionCursor.last_active_concept = conceptId;
+  state.sessionCursor.question_indexes = state.sessionCursor.question_indexes || {};
+  state.sessionCursor.question_indexes[conceptId] = questionIndex;
+  try {
+    await fetch('/api/students/cursor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ concept_id: conceptId, question_index: questionIndex })
+    });
+  } catch (e) {
+    // Non-blocking background sync
   }
 }
 
@@ -644,6 +803,7 @@ function nextQuestion() {
   const total = state.conceptQuestions ? state.conceptQuestions.length : 0;
   if (state.currentQuestionIdx + 1 < total) {
     state.currentQuestionIdx++;
+    syncCursor(state.activeConcept, state.currentQuestionIdx);
     displayCurrentQuestion();
     scrollToQuestion();
   } else {
@@ -653,6 +813,7 @@ function nextQuestion() {
       navNextChapter();
     } else {
       state.currentQuestionIdx = 0;
+      syncCursor(state.activeConcept, 0);
       displayCurrentQuestion();
       scrollToQuestion();
     }
@@ -662,6 +823,7 @@ function nextQuestion() {
 function prevQuestion() {
   if (state.currentQuestionIdx > 0) {
     state.currentQuestionIdx--;
+    syncCursor(state.activeConcept, state.currentQuestionIdx);
     displayCurrentQuestion();
     scrollToQuestion();
   }
@@ -678,7 +840,27 @@ function tryAgainCurrentQuestion() {
 
 function restartChapterQuestions() {
   state.currentQuestionIdx = 0;
+  syncCursor(state.activeConcept, 0);
   displayCurrentQuestion();
+  scrollToQuestion();
+}
+
+function reattemptCurrentQuestion() {
+  const input = document.getElementById('lesson-answer-input');
+  const feedbackCard = document.getElementById('lesson-eval-feedback-card');
+  if (feedbackCard) {
+    feedbackCard.classList.add('hidden');
+    feedbackCard.innerHTML = '';
+  }
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  if (window.videoEngine) {
+    const q = (state.conceptQuestions && state.conceptQuestions[state.currentQuestionIdx]) || {};
+    window.videoEngine.loadStoryboard(state.activeConcept, q.id, false);
+  }
+  showToast('Ready to reattempt this question.', 'info');
   scrollToQuestion();
 }
 
@@ -842,6 +1024,149 @@ const MEMORY_STEPS_CATALOG = {
         { label: "temp", addr: "Buffer", val: "10", type: "int", border: "border-zinc-700 text-zinc-500" }
       ]
     }
+  ],
+  "q_types_01": [
+    {
+      step: 1,
+      title: "Step 1: Evaluate Quotes as Strings",
+      code: 'a = "5"; b = "5"',
+      desc: "Wrapping digits in quotation marks allocates <class 'str'> text objects, not <class 'int'> integers.",
+      boxes: [
+        { label: "Left Operand", addr: "0x7ffe30", val: '"5"', type: "str", border: "border-purple-400 text-purple-300 glow-box-cyan" },
+        { label: "Right Operand", addr: "0x7ffe38", val: '"5"', type: "str", border: "border-purple-400 text-purple-300" }
+      ]
+    },
+    {
+      step: 2,
+      title: "Step 2: Concatenate Two Text Tapes",
+      code: '"5" + "5"  ->  "55"',
+      desc: "For str + str, the '+' operator glues character sequences end-to-end instead of performing arithmetic.",
+      boxes: [
+        { label: "Result", addr: "0x7ffe40", val: '"55"', type: "str", border: "border-amber-400 text-amber-300 glow-box-amber" }
+      ]
+    }
+  ],
+  "q_types_02": [
+    {
+      step: 1,
+      title: "Step 1: '18' Is Stored as Text (str)",
+      code: "age = '18'",
+      desc: "Adding string '18' directly to int 1 raises TypeError under Python's strong typing rules.",
+      boxes: [
+        { label: "age", addr: "0x7ffe50", val: "'18'", type: "str", border: "border-purple-400 text-purple-300" }
+      ]
+    },
+    {
+      step: 2,
+      title: "Step 2: Explicit int() Conversion & Addition",
+      code: "int(age) + 1  ->  19",
+      desc: "int(age) parses the digits into integer 18 so arithmetic addition yields 19.",
+      boxes: [
+        { label: "int(age)", addr: "0x7ffe58", val: "18", type: "int", border: "border-cyan-400 text-cyan-300" },
+        { label: "Result", addr: "0x7ffe60", val: "19", type: "int", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }
+      ]
+    }
+  ],
+  "q_ops_01": [
+    {
+      step: 1,
+      title: "True Division '/' Produces a Float",
+      code: "7 / 2  ->  3.5",
+      desc: "Single slash '/' always returns a floating-point number preserving the decimal part.",
+      boxes: [
+        { label: "7 / 2", addr: "float", val: "3.5", type: "float", border: "border-cyan-400 text-cyan-300 glow-box-cyan" }
+      ]
+    },
+    {
+      step: 2,
+      title: "Floor Division '//' Rounds Down to Int",
+      code: "7 // 2  ->  3",
+      desc: "Double slash '//' computes the floor quotient towards negative infinity.",
+      boxes: [
+        { label: "7 // 2", addr: "int", val: "3", type: "int", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }
+      ]
+    }
+  ],
+  "q_cond_01": [
+    {
+      step: 1,
+      title: "Independent 'if' Statements Test Everything",
+      code: "if cond1: ...\\nif cond2: ...",
+      desc: "Each separate 'if' evaluates independently; multiple bodies can execute if multiple conditions are True.",
+      boxes: [
+        { label: "if #1", addr: "branch", val: "Evaluated", type: "bool", border: "border-amber-400 text-amber-300" },
+        { label: "if #2", addr: "branch", val: "Also Evaluated", type: "bool", border: "border-amber-400 text-amber-300" }
+      ]
+    },
+    {
+      step: 2,
+      title: "'if / elif / else' Stops on First True",
+      code: "if cond1: ...\\nelif cond2: ...",
+      desc: "As soon as one branch matches True, Python executes it and skips all subsequent elif/else clauses.",
+      boxes: [
+        { label: "if #1", addr: "Matched", val: "Executed", type: "bool", border: "border-emerald-400 text-emerald-300 glow-box-emerald" },
+        { label: "elif #2", addr: "Mutually Excl", val: "Skipped", type: "bool", border: "border-zinc-700 text-zinc-500" }
+      ]
+    }
+  ],
+  "q_lists_01": [
+    {
+      step: 1,
+      title: "Zero-Based Offset Indexing",
+      code: "fruits = ['apple', 'banana', 'cherry']",
+      desc: "Index represents memory offset from the start of the list: index 0 has offset 0 -> 'apple'.",
+      boxes: [
+        { label: "fruits[0]", addr: "offset +0", val: "'apple'", type: "str", border: "border-emerald-400 text-emerald-300 glow-box-emerald" },
+        { label: "fruits[1]", addr: "offset +1", val: "'banana'", type: "str", border: "border-zinc-700 text-zinc-400" },
+        { label: "fruits[2]", addr: "offset +2", val: "'cherry'", type: "str", border: "border-zinc-700 text-zinc-400" }
+      ]
+    }
+  ],
+  "q_loops_01": [
+    {
+      step: 1,
+      title: "Half-Open Interval [start, stop)",
+      code: "list(range(1, 5))",
+      desc: "range(1, 5) starts at 1 (inclusive) and stops before 5 (exclusive), yielding 1, 2, 3, 4.",
+      boxes: [
+        { label: "Index 0", addr: "start", val: "1", type: "int", border: "border-cyan-400 text-cyan-300" },
+        { label: "Middle", addr: "step +1", val: "2, 3", type: "int", border: "border-cyan-400 text-cyan-300" },
+        { label: "Last < 5", addr: "stop - 1", val: "4", type: "int", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }
+      ]
+    }
+  ],
+  "q_while_01": [
+    {
+      step: 1,
+      title: "State Mutation Drives Termination",
+      code: "while count < 3:\\n    count += 1",
+      desc: "If variables inside the while condition never change (or there is no break), the condition stays True forever.",
+      boxes: [
+        { label: "Pass 1", addr: "count=0", val: "True -> 1", type: "loop", border: "border-cyan-400 text-cyan-300" },
+        { label: "Pass 3", addr: "count=3", val: "False -> Exit", type: "loop", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }
+      ]
+    }
+  ],
+  "q_fn_01": [
+    {
+      step: 1,
+      title: "print() Writes to Console, Returns None",
+      code: "def f(): print(5)  # returns None",
+      desc: "print() outputs text to stdout only. Callers cannot store or compute with printed output.",
+      boxes: [
+        { label: "Console", addr: "stdout", val: "5", type: "output", border: "border-amber-400 text-amber-300" },
+        { label: "Caller Receives", addr: "stack", val: "None", type: "NoneType", border: "border-rose-400 text-rose-300" }
+      ]
+    },
+    {
+      step: 2,
+      title: "return Hands Data Back to Caller",
+      code: "def f(): return 5  # res = f() -> 5",
+      desc: "The return statement exits the function call frame and passes the object reference back to the caller.",
+      boxes: [
+        { label: "Stack Frame", addr: "return", val: "5", type: "int", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }
+      ]
+    }
   ]
 };
 
@@ -965,8 +1290,8 @@ async function submitFollowupAnswer(qId) {
       if (result.is_correct) {
         resultCard.className = 'p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/50 text-xs space-y-1 scene-enter';
         resultCard.innerHTML = `
-          <div class="font-mono text-emerald-400 font-bold flex items-center space-x-1.5">
-            <span>✓</span><span>Transfer Question Solved! (+15% Mastery Boost)</span>
+          <div class="font-mono text-emerald-400 font-bold">
+            Transfer Question Solved (+15% Mastery Boost)
           </div>
           <p class="text-zinc-200">${escapeHtml(result.feedback)}</p>
           <div class="text-[11px] font-mono text-emerald-300">Chapter Mastery: ${Math.round((result.updated_mastery || 0) * 100)}%</div>
@@ -974,8 +1299,8 @@ async function submitFollowupAnswer(qId) {
       } else {
         resultCard.className = 'p-3 rounded-lg bg-amber-950/40 border border-amber-500/50 text-xs space-y-1 scene-enter';
         resultCard.innerHTML = `
-          <div class="font-mono text-amber-400 font-bold flex items-center space-x-1.5">
-            <span>⚠</span><span>Not quite yet</span>
+          <div class="font-mono text-amber-400 font-bold">
+            Not quite yet
           </div>
           <p class="text-zinc-200">${escapeHtml(result.feedback)}</p>
           ${result.canonical_answer ? `
@@ -1046,6 +1371,7 @@ async function submitLessonAnswer() {
     }
 
     // Refresh state to update lock status & sidebar
+    const prevMasteredCount = (state.frontier.mastered || []).length;
     await fetchSystemStatus();
     await fetchCurriculum();
 
@@ -1053,6 +1379,10 @@ async function submitLessonAnswer() {
     const updatedMastery = activeConceptObj
       ? (Number(activeConceptObj.mastery) || 0)
       : (Number(result.updated_mastery) || 0);
+
+    if ((state.frontier.mastered || []).length > prevMasteredCount) {
+      showToast('Chapter mastered! Next chapter is now unlocked.', 'success');
+    }
 
     // Update lesson status pill
     const statusPill = document.getElementById('lesson-status-pill');
@@ -1082,13 +1412,12 @@ async function submitLessonAnswer() {
       const followup = result.followup || q.followup;
 
       if (result.is_correct) {
-        // CORRECT ASSESSMENT: Straightforward mastery & progression (no remedial clutter)
+        // CORRECT ASSESSMENT: Straightforward mastery, reattempt option & progression
         feedbackCard.className = 'p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-xs space-y-3.5 transition-all scene-enter';
         feedbackCard.innerHTML = `
           <!-- Header -->
-          <div class="flex items-center justify-between font-mono text-[11px] pb-2 border-b border-emerald-500/20">
+          <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] pb-2 border-b border-emerald-500/20">
             <span class="text-emerald-400 font-semibold flex items-center space-x-1.5">
-              <span>✓</span>
               <span>Question ${currentQNumber} of ${totalQ} Solved</span>
               <span class="bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded text-[10px]">${scorePct}%</span>
             </span>
@@ -1100,8 +1429,8 @@ async function submitLessonAnswer() {
 
           <!-- Step-by-Step Mechanical Confirmation -->
           <div class="p-3 rounded-lg bg-[#0e1612] border border-emerald-500/30 text-xs space-y-1.5">
-            <div class="font-mono text-[10px] text-emerald-400 font-bold uppercase tracking-wider flex items-center space-x-1">
-              <span>🧠</span><span>How Python Executes This in Memory:</span>
+            <div class="font-mono text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
+              How Python Executes This in Memory
             </div>
             <div class="text-zinc-300 whitespace-pre-line leading-relaxed font-sans text-xs">
               ${escapeHtml(explanationText)}
@@ -1118,25 +1447,28 @@ async function submitLessonAnswer() {
 
           <!-- Footer Metadata & Navigation Controls -->
           <div class="flex flex-col sm:flex-row items-center justify-between pt-2 border-t border-emerald-500/20 gap-2">
-            <div class="flex items-center space-x-3 text-[10px] font-mono text-zinc-400">
+            <div class="flex flex-wrap items-center gap-3 text-[10px] font-mono text-zinc-400">
               <span>Citations: [${((result.cited_chunk_ids && result.cited_chunk_ids.length > 0) ? result.cited_chunk_ids : ['chunk.py.var.01']).map(cid => `<a href="javascript:void(0)" onclick="openCitationChunk('${escapeHtml(cid)}')" class="text-cyan-400 underline hover:text-cyan-300 font-mono">${escapeHtml(cid)}</a>`).join(', ')}]</span>
               <span class="text-emerald-400 font-bold">Chapter Mastery: ${Math.round(updatedMastery * 100)}%</span>
             </div>
 
-            <div class="flex items-center space-x-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="reattemptCurrentQuestion()" class="px-3 py-1.5 rounded-lg bg-[#202026] hover:bg-[#2a2a32] text-zinc-200 border border-codex-border font-mono text-xs transition cursor-pointer">
+                Reattempt Question
+              </button>
               ${hasNextQ ? `
                 <button onclick="nextQuestion()" class="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs transition flex items-center space-x-1.5 shadow-lg shadow-emerald-950 cursor-pointer">
                   <span>Next Question (${currentQNumber + 1} of ${totalQ})</span>
-                  <span>➔</span>
+                  <span>&rarr;</span>
                 </button>
               ` : (isMastered ? `
-                <button onclick="navNextChapter()" class="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-bold text-xs transition flex items-center space-x-1.5 shadow-lg shadow-emerald-950 animate-pulse cursor-pointer">
-                  <span>🎉 Chapter Mastered (${Math.round(updatedMastery * 100)}%)! Next Chapter</span>
-                  <span>➔</span>
+                <button onclick="navNextChapter()" class="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-bold text-xs transition flex items-center space-x-1.5 shadow-lg shadow-emerald-950 cursor-pointer">
+                  <span>Chapter Mastered (${Math.round(updatedMastery * 100)}%) - Next Chapter</span>
+                  <span>&rarr;</span>
                 </button>
               ` : `
                 <button onclick="restartChapterQuestions()" class="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono text-xs transition cursor-pointer">
-                  <span>↻ Practice Chapter Questions Again</span>
+                  <span>Practice Chapter Questions Again</span>
                 </button>
               `)}
             </div>
@@ -1144,6 +1476,16 @@ async function submitLessonAnswer() {
         `;
       } else {
         // WRONG OR PARTIAL ANSWER:
+        const wrongCount = Number(result.wrong_attempts ?? state.sessionCursor?.consecutive_failures?.[q.id] ?? 1);
+        const isGuidedRecovery = wrongCount > 3;
+
+        if (wrongCount >= 2) {
+          const hBox = document.getElementById('question-hint-box');
+          if (hBox) hBox.classList.remove('hidden');
+          const hBtn = document.getElementById('btn-show-hint');
+          if (hBtn) hBtn.innerText = 'Hide Hint';
+        }
+
         // 1. Load dedicated Remedial Explainer Video
         if (window.videoEngine) {
           window.videoEngine.loadStoryboard(state.activeConcept, q.id, true);
@@ -1151,25 +1493,64 @@ async function submitLessonAnswer() {
           window.videoEngine.play();
         }
 
+        const attemptStatusBadge = isGuidedRecovery
+          ? `Guided Breakthrough Mode (Attempt #${wrongCount})`
+          : wrongCount === 3
+            ? 'Final Independent Try Before Walkthrough (3/3)'
+            : wrongCount === 2
+              ? 'Extra Hint Unlocked (Try 2/3)'
+              : 'Watch Remedial Video Above';
+
+        const guidedRecoveryBanner = isGuidedRecovery ? `
+          <div class="p-3.5 rounded-xl bg-purple-950/40 border border-purple-500/50 space-y-2.5 scene-enter">
+            <div class="flex items-center justify-between font-mono text-[11px] text-purple-300 font-bold">
+              <span>Guided Recovery Activated (3+ Wrong Attempts)</span>
+              <span class="text-[10px] text-purple-400">Worked Walkthrough</span>
+            </div>
+            <p class="text-xs text-purple-100 leading-relaxed">
+              You've attempted this question ${wrongCount} times. Study the worked solution below, step through how Python executes it in the Live Tracer, or practice writing the verified logic directly to lock in mastery.
+            </p>
+            <div class="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
+              ${canonicalText ? `
+                <button type="button" onclick="applyGuidedPracticeAnswer(this)" data-answer="${escapeHtml(canonicalText)}"
+                  class="px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-black font-semibold transition cursor-pointer">
+                  Practice Guided Solution
+                </button>
+              ` : ''}
+              <button type="button" onclick="openConceptInLiveTracer('${escapeHtml(state.activeConcept)}')"
+                class="px-3 py-1.5 rounded-lg bg-[#20202a] hover:bg-[#2a2a36] text-cyan-300 border border-cyan-500/40 transition cursor-pointer">
+                Step Through in Live Python Tracer
+              </button>
+              <button type="button" onclick="skipPastGuidedQuestion('${escapeHtml(q.id || '')}')"
+                class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition cursor-pointer">
+                Move On For Now &rarr;
+              </button>
+            </div>
+          </div>
+        ` : '';
+
         // 2. Render Rich Educational Breakdown with Follow-up Question AND Memory Stepper at the End
-        feedbackCard.className = 'p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs space-y-4 transition-all scene-enter';
+        feedbackCard.className = isGuidedRecovery
+          ? 'p-4 rounded-xl bg-purple-950/20 border border-purple-500/40 text-xs space-y-4 transition-all scene-enter'
+          : 'p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs space-y-4 transition-all scene-enter';
         feedbackCard.innerHTML = `
           <!-- Header -->
-          <div class="flex items-center justify-between font-mono text-[11px] pb-2 border-b border-amber-500/20">
-            <span class="text-amber-400 font-semibold flex items-center space-x-1.5">
-              <span>⚠</span>
+          <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] pb-2 border-b border-amber-500/20">
+            <span class="${isGuidedRecovery ? 'text-purple-300' : 'text-amber-400'} font-semibold flex items-center space-x-1.5">
               <span>${scorePct > 0 ? `Partial Understanding (${scorePct}%)` : 'Misconception Diagnosed'}</span>
-              <span class="text-zinc-400 text-[10px]">Question ${currentQNumber} of ${totalQ}</span>
+              <span class="text-zinc-400 text-[10px]">Question ${currentQNumber} of ${totalQ} &middot; Try #${wrongCount}</span>
             </span>
             <span class="text-amber-300 font-mono text-[10px] bg-amber-950/80 px-2 py-0.5 rounded border border-amber-700/50">
-              🎬 Watch Remedial Video Above
+              ${escapeHtml(attemptStatusBadge)}
             </span>
           </div>
 
+          ${guidedRecoveryBanner}
+
           <!-- Diagnosed Misconception / Gap -->
           <div class="p-3 rounded-lg bg-[#201914] border border-amber-500/30 text-xs space-y-1">
-            <div class="font-mono text-[10px] text-amber-400 font-bold uppercase tracking-wider flex items-center space-x-1.5">
-              <span>🔍</span><span>Why This Needs Correction:</span>
+            <div class="font-mono text-[10px] text-amber-400 font-bold uppercase tracking-wider">
+              Why This Needs Correction
             </div>
             <p class="text-zinc-200 leading-relaxed">${escapeHtml(result.diagnosis || result.feedback || "Your explanation does not accurately describe the memory mechanism.")}</p>
             ${result.misconception_detected ? `
@@ -1184,10 +1565,10 @@ async function submitLessonAnswer() {
           ${followup ? `
             <div id="followup-challenge-card" class="p-3.5 rounded-xl bg-[#1b1714] border border-amber-500/50 space-y-2.5 scene-enter">
               <div class="flex items-center justify-between pb-1.5 border-b border-amber-500/20">
-                <span class="text-xs font-mono text-amber-400 font-bold uppercase tracking-wider flex items-center space-x-1.5">
-                  <span>🎯</span><span>Transfer Follow-up Question</span>
+                <span class="text-xs font-mono text-amber-400 font-bold uppercase tracking-wider">
+                  Transfer Follow-up Question
                 </span>
-                <span class="text-[10px] font-mono text-zinc-400">Step 2: Apply what you learned!</span>
+                <span class="text-[10px] font-mono text-zinc-400">Step 2: Apply what you learned</span>
               </div>
               <p class="text-xs text-amber-100 font-medium leading-relaxed font-sans">${escapeHtml(followup.prompt)}</p>
               ${followup.hint ? `
@@ -1198,7 +1579,7 @@ async function submitLessonAnswer() {
               <div class="space-y-2">
                 <textarea id="followup-answer-input" rows="2" placeholder="Write your follow-up answer here to reinforce your understanding..."
                   class="w-full bg-[#121214] border border-amber-500/30 rounded-lg p-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-amber-400 font-sans transition"></textarea>
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="text-[10px] font-mono text-zinc-500">Evaluates transfer &amp; awards mastery points</span>
                   <button onclick="submitFollowupAnswer('${escapeHtml(q.id || '')}')" id="btn-submit-followup" class="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-semibold text-xs transition cursor-pointer">
                     Submit Follow-up Answer
@@ -1211,8 +1592,8 @@ async function submitLessonAnswer() {
 
           <!-- STEP-BY-STEP EXPLANATION OF WHAT PYTHON DOES IN MEMORY -->
           <div class="p-3.5 rounded-lg bg-[#141416] border border-zinc-700/60 text-xs space-y-2">
-            <div class="font-mono text-[11px] text-amber-300 font-bold uppercase tracking-wider flex items-center space-x-1.5">
-              <span>🔬</span><span>What Python Does in Memory (Step-by-Step Breakdown):</span>
+            <div class="font-mono text-[11px] text-amber-300 font-bold uppercase tracking-wider">
+              What Python Does in Memory (Step-by-Step Breakdown)
             </div>
             <div class="text-zinc-300 whitespace-pre-line leading-relaxed font-sans text-xs pl-1">
               ${escapeHtml(explanationText)}
@@ -1222,8 +1603,8 @@ async function submitLessonAnswer() {
           <!-- Canonical Expected Solution / Code -->
           ${canonicalText ? `
             <div class="p-3 rounded-lg bg-[#0e0f12] border border-cyan-500/30 text-xs space-y-1.5">
-              <div class="font-mono text-[10px] text-cyan-400 font-bold uppercase tracking-wider flex items-center space-x-1.5">
-                <span>💡</span><span>Verified Correct Mechanism / Solution:</span>
+              <div class="font-mono text-[10px] text-cyan-400 font-bold uppercase tracking-wider">
+                Verified Correct Mechanism / Solution
               </div>
               <pre class="font-mono text-cyan-200/90 bg-black/60 p-2.5 rounded border border-zinc-800 text-xs overflow-x-auto whitespace-pre-wrap">${escapeHtml(canonicalText)}</pre>
             </div>
@@ -1231,9 +1612,9 @@ async function submitLessonAnswer() {
 
           <!-- 3. AT THE END: INTERACTIVE STEP-BY-STEP MEMORY EXECUTION TRACE -->
           <div id="memory-execution-trace-box" class="p-4 rounded-xl bg-[#0f1115] border border-cyan-500/40 space-y-3 scene-enter">
-            <div class="flex items-center justify-between pb-2 border-b border-cyan-500/20 font-mono text-xs">
-              <span class="text-cyan-400 font-bold uppercase tracking-wider flex items-center space-x-1.5">
-                <span>⚙️</span><span>How It Actually Works in Python Memory (Step-by-Step Runtime Walkthrough)</span>
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-cyan-500/20 font-mono text-xs">
+              <span class="text-cyan-400 font-bold uppercase tracking-wider">
+                How It Works in Python Memory (Runtime Walkthrough)
               </span>
               <span class="text-zinc-400 text-[10px]" id="memory-stepper-counter">Step 1 of 4</span>
             </div>
@@ -1251,24 +1632,24 @@ async function submitLessonAnswer() {
 
           <!-- Footer Metadata & Action Buttons -->
           <div class="flex flex-col sm:flex-row items-center justify-between pt-2 border-t border-amber-500/20 gap-2">
-            <div class="flex items-center space-x-3 text-[10px] font-mono text-zinc-400">
+            <div class="flex flex-wrap items-center gap-3 text-[10px] font-mono text-zinc-400">
               <span>Citations: [${((result.cited_chunk_ids && result.cited_chunk_ids.length > 0) ? result.cited_chunk_ids : ['chunk.py.var.01']).map(cid => `<a href="javascript:void(0)" onclick="openCitationChunk('${escapeHtml(cid)}')" class="text-cyan-400 underline hover:text-cyan-300 font-mono">${escapeHtml(cid)}</a>`).join(', ')}]</span>
               <span class="text-amber-400">Chapter Mastery: ${Math.round(updatedMastery * 100)}%</span>
             </div>
 
-            <div class="flex items-center space-x-2">
-              <button onclick="tryAgainCurrentQuestion()" class="px-3.5 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-amber-300 hover:text-white font-mono text-xs transition border border-amber-500/30 flex items-center space-x-1.5 cursor-pointer">
-                <span>✏️</span><span>Try Again With This Explanation</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="reattemptCurrentQuestion()" class="px-3.5 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-amber-300 hover:text-white font-mono text-xs transition border border-amber-500/30 cursor-pointer">
+                Reattempt Question
               </button>
 
               ${hasNextQ ? `
                 <button onclick="nextQuestion()" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs transition flex items-center space-x-1.5 shadow-md cursor-pointer">
                   <span>Next Question (${currentQNumber + 1} of ${totalQ})</span>
-                  <span>➔</span>
+                  <span>&rarr;</span>
                 </button>
               ` : `
                 <button onclick="restartChapterQuestions()" class="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono text-xs transition cursor-pointer">
-                  <span>↻ Retry Question Set</span>
+                  <span>Retry Question Set</span>
                 </button>
               `}
             </div>
@@ -1324,31 +1705,30 @@ function renderDAGView() {
       : '<span class="text-zinc-600 text-[10px]">None (Root)</span>';
 
     return `
-      <div class="p-3.5 rounded-xl bg-codex-card border ${border} flex flex-col justify-between space-y-3">
+      <div class="p-3.5 rounded-xl bg-codex-card border ${border} card-lift flex flex-col justify-between space-y-3">
         <div>
           <div class="flex items-center justify-between text-[11px] font-mono mb-1">
-            <span class="text-codex-muted">Topological Rank #${idx + 1}</span>
+            <span class="text-codex-muted">Chapter ${idx + 1}</span>
             <span class="px-2 py-0.5 rounded text-[10px] border ${badge}">${statusLabel}</span>
           </div>
           <h3 class="text-xs font-semibold text-white truncate">${c.title.split('(')[0]}</h3>
-          <div class="text-[11px] font-mono text-cyan-300/80 mt-0.5">${c.id}</div>
           <p class="text-[11px] text-codex-secondary mt-1.5 line-clamp-2">${c.description || ''}</p>
         </div>
 
         <div class="space-y-2 pt-2 border-t border-codex-border text-[11px]">
           <div class="flex justify-between text-codex-muted font-mono text-[10px]">
-            <span>In-Degree: ${c.prerequisites ? c.prerequisites.length : 0}</span>
+            <span>Requires: ${c.prerequisites ? c.prerequisites.length : 0}</span>
             <span>Mastery: ${Math.round(c.mastery * 100)}%</span>
           </div>
-          <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
-            <div class="h-full bg-cyan-400" style="width: ${Math.round(c.mastery * 100)}%;"></div>
+          <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+            <div class="h-full bg-cyan-400 progress-fill" style="width: ${Math.round(c.mastery * 100)}%;"></div>
           </div>
           <div class="text-[10px] text-codex-muted">
-            <span>Prerequisites: </span>${prereqList}
+            <span>Prereqs: </span>${prereqList}
           </div>
           <button onclick="showConceptLesson('${c.id}')"
-            class="w-full py-1 rounded bg-[#2a2a30] hover:bg-[#34343a] text-xs font-mono text-codex-text hover:text-white transition cursor-pointer">
-            ${isLocked ? 'View Locked Prerequisites' : 'Open Concept Chapter'}
+            class="w-full py-1.5 rounded bg-[#2a2a30] hover:bg-[#34343a] text-xs font-mono text-codex-text hover:text-white transition cursor-pointer">
+            ${isLocked ? 'View Requirement' : 'Open Chapter &rarr;'}
           </button>
         </div>
       </div>
@@ -1369,13 +1749,13 @@ async function refreshDailyPlan() {
     const data = await res.json();
 
     const revEl = document.getElementById('plan-review-count');
-    if (revEl) revEl.innerText = `${data.counts?.review || 3} Items`;
+    if (revEl) revEl.innerText = `${data.counts?.review ?? 0} Items`;
 
     const frontEl = document.getElementById('plan-frontier-count');
-    if (frontEl) frontEl.innerText = `${data.counts?.frontier || 6} Items`;
+    if (frontEl) frontEl.innerText = `${data.counts?.frontier ?? 0} Items`;
 
     const synthEl = document.getElementById('plan-synthesis-count');
-    if (synthEl) synthEl.innerText = `${data.counts?.synthesis || 1} Item`;
+    if (synthEl) synthEl.innerText = `${data.counts?.synthesis ?? 0} Item`;
 
     container.innerHTML = (data.items || []).map((item, idx) => {
       const bucket = String(item.bucket || item.category || '').toLowerCase();
@@ -1480,18 +1860,19 @@ async function submitSynthesisSolution(challengeId) {
       resultBox.classList.remove('hidden');
       if (data.is_correct) {
         resultBox.className = "p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/50 text-xs font-mono space-y-1.5 text-emerald-300";
+        const updatedList = data.updated_concepts || data.required_concept_ids || [];
         resultBox.innerHTML = `
-          <div class="font-bold flex items-center space-x-1.5 text-emerald-400">
-            <span>✓</span><span>Capstone Synthesis Solved! Compound Mastery Boost Applied</span>
+          <div class="font-bold text-emerald-400">
+            Capstone Synthesis Solved - Compound Mastery Applied
           </div>
           <p class="text-zinc-200 font-sans text-xs">${escapeHtml(data.feedback)}</p>
-          <div class="text-[10px] text-emerald-400">Updated Concepts: ${(data.updated_concepts || []).join(', ')}</div>
+          <div class="text-[10px] text-emerald-400">Updated Concepts: ${escapeHtml(updatedList.join(', '))}</div>
         `;
       } else {
         resultBox.className = "p-3 rounded-lg bg-amber-950/40 border border-amber-500/50 text-xs font-mono space-y-1.5 text-amber-300";
         resultBox.innerHTML = `
-          <div class="font-bold flex items-center space-x-1.5 text-amber-400">
-            <span>⚠</span><span>Synthesis Incomplete</span>
+          <div class="font-bold text-amber-400">
+            Synthesis Incomplete
           </div>
           <p class="text-zinc-200 font-sans text-xs">${escapeHtml(data.feedback)}</p>
         `;
@@ -1523,14 +1904,17 @@ async function loadConceptDecayCurve(conceptId) {
     if (!res.ok || data.error) throw new Error(data.message || "Could not calculate decay.");
 
     const stab = Number(data.stability_days) || 2.0;
-    const elapsed = Number(data.days_elapsed) || 0.0;
-    const retPct = Math.round((Number(data.effective_retention) || 1.0) * 100);
+    const elapsed = Number(data.days_since_practice ?? data.days_elapsed ?? 0.0);
+    const retPct = Math.round((Number(data.effective_retention ?? 0.0)) * 100);
+    const masteryPct = Math.round((Number(data.mastery ?? 0.0)) * 100);
+    const diff = data.difficulty !== undefined ? ` | Diff: ${Number(data.difficulty).toFixed(2)}` : '';
+    const optDays = data.optimal_review_days !== undefined ? ` | Next Ideal Review: ${Number(data.optimal_review_days).toFixed(1)}d` : '';
 
     if (labelEl) {
-      labelEl.innerText = `Stability: S = ${stab.toFixed(1)}d | Elapsed: ${elapsed.toFixed(1)}d | Current Retention: ${retPct}%`;
+      labelEl.innerText = `Stability: S = ${stab.toFixed(1)}d${diff} | Mastery: ${masteryPct}% | Retention: ${retPct}%${optDays}`;
     }
 
-    const proj = data.retention_projection || [];
+    const proj = data.projections || data.retention_projection || [];
     tableContainer.innerHTML = `
       <table class="w-full text-left border-collapse">
         <thead>
@@ -1734,13 +2118,11 @@ async function runASTLogicVerifier() {
         resultBox.className = "p-3.5 rounded-xl text-xs font-mono bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 space-y-2";
         resultBox.innerHTML = `
           <div class="flex items-center justify-between pb-1.5 border-b border-emerald-500/30">
-            <span class="font-bold flex items-center space-x-1.5">
-              <span>✓</span><span>AST Logic Verification Passed</span>
-            </span>
+            <span class="font-bold">AST Logic Verification Passed</span>
             <span class="text-[10px] text-emerald-400">Nodes: ${data.ast_nodes} | Safety Invariant: PRESERVED</span>
           </div>
           <p class="text-zinc-200 text-xs">${escapeHtml(data.message)}</p>
-          <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
             <div class="p-2 bg-black/40 rounded border border-emerald-500/20">
               <span class="text-zinc-400">Initial State:</span> <code class="text-white">${JSON.stringify(data.initial_state)}</code>
             </div>
@@ -1753,13 +2135,11 @@ async function runASTLogicVerifier() {
         resultBox.className = "p-3.5 rounded-xl text-xs font-mono bg-amber-950/40 border border-amber-500/50 text-amber-300 space-y-2";
         resultBox.innerHTML = `
           <div class="flex items-center justify-between pb-1.5 border-b border-amber-500/30">
-            <span class="font-bold flex items-center space-x-1.5">
-              <span>⚠</span><span>Fatal Data Loss / Logic Flaw Detected</span>
-            </span>
+            <span class="font-bold">Data Loss / Logic Flaw Detected</span>
             <span class="text-[10px] text-amber-400">Nodes: ${data.ast_nodes} | Invariant: BROKEN</span>
           </div>
           <p class="text-zinc-200 text-xs">${escapeHtml(data.message)}</p>
-          <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
             <div class="p-2 bg-black/40 rounded border border-amber-500/20">
               <span class="text-zinc-400">Initial State:</span> <code class="text-white">${JSON.stringify(data.initial_state)}</code>
             </div>
@@ -1800,15 +2180,15 @@ async function executeRAGSearch() {
     const results = Array.isArray(data.results) ? data.results : [];
     container.innerHTML = `
       <div class="flex items-center justify-between text-[10px] font-mono text-codex-muted pb-1 border-b border-codex-border">
-        <span>Found ${results.length} citations</span>
+        <span>Found ${results.length} hybrid citations (Dense + BM25 + RRF)</span>
         <span>Retrieval Latency: ${Number(data.latency_ms) || 0} ms</span>
       </div>
       ${results.length === 0 ? '<div class="p-3 text-xs text-codex-muted">No matching chunks found. Try a broader query.</div>' : ''}
       ${results.map(r => `
-        <div class="p-3 rounded-lg bg-codex-card border border-codex-border space-y-1">
-          <div class="flex items-center justify-between text-[10px] font-mono text-codex-muted">
+        <div class="p-3 rounded-lg bg-codex-card border border-codex-border space-y-1 card-lift">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-codex-muted">
             <span class="text-cyan-400 font-medium cursor-pointer hover:underline" onclick="openCitationChunk('${escapeHtml(r.chunk_id)}')">${escapeHtml(r.chunk_id || 'unknown')}</span>
-            <span>Cosine Sim: ${(Number(r.similarity) || 0).toFixed(3)}</span>
+            <span>Match: ${(Number(r.similarity) || 0).toFixed(3)} · BM25: ${(Number(r.bm25_score) || 0).toFixed(2)} · Dense: ${(Number(r.dense_score) || 0).toFixed(2)}</span>
           </div>
           <div class="text-xs font-medium text-codex-text">${escapeHtml(r.source_title || 'Untitled source')}</div>
           <p class="text-[11px] text-codex-secondary leading-relaxed">${escapeHtml(r.content || '')}</p>
@@ -1826,16 +2206,18 @@ async function loadSampleDoc(filename) {
     const res = await fetch(`/api/rag/sample-docs?doc=${encodeURIComponent(filename)}`);
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.message || "Failed to load sample document.");
-    
+
     const fileInput = document.getElementById('ingest-filename');
     const contentInput = document.getElementById('ingest-content');
-    if (fileInput) fileInput.value = data.filename;
-    if (contentInput) contentInput.value = data.content;
+    if (fileInput) fileInput.value = data.filename || filename;
+    if (contentInput) contentInput.value = data.content || '';
+    state.loadedSamplePdf = data.is_pdf ? (data.filename || filename) : null;
 
     const statusBox = document.getElementById('ingest-status-box');
     if (statusBox) {
       statusBox.className = "p-2.5 rounded-lg text-xs font-mono bg-cyan-950/30 border border-cyan-500/30 text-cyan-300 block";
-      statusBox.innerText = `Loaded '${data.filename}' (${data.size_bytes} bytes). Click 'Chunk, Link & Index' to ingest.`;
+      const kindLabel = data.is_pdf ? 'PDF extracted preview' : 'Markdown document';
+      statusBox.innerText = `Loaded ${kindLabel} '${data.filename}' (${data.size_bytes} bytes). Click 'Chunk, Link to DAG & Index' to ingest.`;
     }
   } catch (err) {
     alert("Could not load sample doc: " + err.message);
@@ -1856,10 +2238,7 @@ async function showPGVectorSchemaModal() {
 
 function copyPGVectorDDL() {
   const ddlCode = document.getElementById('pgvector-ddl-code');
-  if (ddlCode) {
-    navigator.clipboard.writeText(ddlCode.innerText);
-    alert("PostgreSQL pgvector DDL copied to clipboard!");
-  }
+  if (ddlCode) copyTextWithFeedback(ddlCode.innerText, null);
 }
 
 async function openCitationChunk(chunkId) {
@@ -1872,9 +2251,9 @@ async function openCitationChunk(chunkId) {
     const sourceEl = document.getElementById('citation-modal-source');
     const textEl = document.getElementById('citation-modal-text');
 
-    if (idEl) idEl.innerText = data.chunk_id;
-    if (sourceEl) sourceEl.innerText = `Source: ${data.source_title} (Heading: ${data.heading_path || 'General'})`;
-    if (textEl) textEl.innerText = data.content;
+    if (idEl) idEl.innerText = data.chunk_id || data.id || chunkId;
+    if (sourceEl) sourceEl.innerText = `Source: ${data.source_title} | Section: ${data.heading_path || 'General'} | Concept: ${data.concept_id || 'unknown'}`;
+    if (textEl) textEl.innerText = data.content || '';
 
     showModal('citationModal');
   } catch (err) {
@@ -1887,7 +2266,7 @@ async function executeIngestion() {
   const content = document.getElementById('ingest-content').value.trim();
   const statusBox = document.getElementById('ingest-status-box');
 
-  if (!content) {
+  if (!content && !state.loadedSamplePdf) {
     alert('Please enter markdown content with headings to chunk and ingest.');
     return;
   }
@@ -1895,11 +2274,15 @@ async function executeIngestion() {
   statusBox.className = 'p-2.5 rounded-lg text-xs font-mono bg-codex-card border border-codex-border text-codex-secondary block';
   statusBox.innerText = 'Semantic heading chunking & auto-linking in progress...';
 
+  const payload = state.loadedSamplePdf && filename === state.loadedSamplePdf
+    ? { sample_doc: state.loadedSamplePdf }
+    : { filename, content };
+
   try {
     const res = await fetch('/api/rag/ingest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, content }),
+      body: JSON.stringify(payload),
     });
     const result = await res.json();
     if (!res.ok || result.error) {
@@ -1908,14 +2291,13 @@ async function executeIngestion() {
 
     const linked = Array.isArray(result.linked_concepts) ? result.linked_concepts : [];
     const headings = Array.isArray(result.heading_hierarchy) ? result.heading_hierarchy : [];
+    const chunks = Array.isArray(result.chunks) ? result.chunks : [];
 
-    statusBox.className = 'p-3 rounded-lg text-xs font-mono bg-emerald-950/20 border border-emerald-500/30 text-emerald-300 block space-y-2';
+    statusBox.className = 'p-3 rounded-lg text-xs font-mono bg-emerald-950/20 border border-emerald-500/30 text-emerald-300 block space-y-2.5';
     statusBox.innerHTML = `
-      <div class="font-bold flex items-center space-x-1.5">
-        <span>✓</span><span>Successfully Ingested '${escapeHtml(result.filename)}'</span>
-      </div>
-      <div class="text-zinc-300 text-[11px]">
-        Extracted <strong>${result.chunks_extracted} chunks</strong> (${result.total_words || 0} words).
+      <div class="font-bold flex items-center justify-between">
+        <span>Ingested '${escapeHtml(result.filename)}' (${escapeHtml((result.format || 'markdown').toUpperCase())})</span>
+        <span class="text-[10px] text-emerald-400">${result.chunks_extracted} chunks &bull; ${result.total_words || 0} words</span>
       </div>
       ${headings.length > 0 ? `
         <div class="text-[10px] text-zinc-400">
@@ -1928,6 +2310,20 @@ async function executeIngestion() {
       <div class="text-[10px] text-zinc-400 pt-1 border-t border-emerald-500/20">
         <span class="text-emerald-400 font-bold">Auto-Linked DAG Concepts:</span> [${linked.map(l => `<span class="text-white">${escapeHtml(l)}</span>`).join(', ')}]
       </div>
+      ${chunks.length > 0 ? `
+        <div class="space-y-1.5 pt-1 border-t border-emerald-500/20 max-h-48 overflow-y-auto">
+          <div class="text-[10px] text-zinc-400 font-bold">Chunk Auto-Linkage Trace:</div>
+          ${chunks.map(ch => `
+            <div class="p-2 rounded bg-black/40 border border-zinc-800/80 space-y-1">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="text-cyan-400 cursor-pointer hover:underline" onclick="openCitationChunk('${escapeHtml(ch.chunk_id)}')">${escapeHtml(ch.chunk_id)}</span>
+                <span class="text-emerald-300">${escapeHtml(ch.concept_id)} (${Math.round((Number(ch.confidence) || 0.75) * 100)}%)</span>
+              </div>
+              <div class="text-[10px] text-zinc-400 truncate">${escapeHtml(ch.heading_path || '')}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
     `;
   } catch (err) {
     console.error('Ingestion error:', err);
@@ -1964,7 +2360,7 @@ async function refreshAuditTrail() {
         <div class="flex items-center justify-between text-[10px]">
           <span class="text-codex-secondary">${escapeHtml(log.concept_id || 'unknown')}</span>
           <span class="${log.is_correct ? 'text-emerald-400' : 'text-amber-400'}">
-            ${log.is_correct ? '✓ Verified' : '⚠ Misconception Logged'} (${Math.round((Number(log.score) || 0) * 100)}%)
+            ${log.is_correct ? 'Verified' : 'Needs Review'} (${Math.round((Number(log.score) || 0) * 100)}%)
           </span>
         </div>
         <p class="text-codex-text font-sans text-xs">${escapeHtml(log.question_asked || '')}</p>
@@ -1997,19 +2393,20 @@ async function runTamperVerification() {
     if (banner) {
       banner.classList.remove('hidden');
       if (data.verified && !data.tamper_detected) {
+        const verifiedCount = data.blocks_verified ?? data.total_records ?? 0;
         banner.className = "p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/50 text-xs font-mono text-emerald-300 space-y-1";
         banner.innerHTML = `
-          <div class="font-bold flex items-center space-x-2">
-            <span>🛡️</span><span>Cryptographic Integrity Certified: Zero Tampering Detected</span>
+          <div class="font-bold">
+            Cryptographic Integrity Certified: Zero Tampering Detected
           </div>
           <div class="text-zinc-300 text-[11px]">
-            All ${data.total_records} assessment ledger blocks validated against SHA-256 parent hash chain.
+            All ${verifiedCount} assessment ledger blocks validated against SHA-256 root ledger.
           </div>
           <div class="text-[10px] text-zinc-500">Root Fingerprint: <code class="text-cyan-300">${escapeHtml(data.audit_hash)}</code></div>
         `;
       } else {
         banner.className = "p-3 rounded-xl bg-rose-950/40 border border-rose-500/50 text-xs font-mono text-rose-300";
-        banner.innerHTML = `<span>⚠ Warning: Ledger hash mismatch or tamper detected!</span>`;
+        banner.innerHTML = `<span>Warning: Ledger hash mismatch or tamper detected!</span>`;
       }
     }
   } catch (err) {
@@ -2024,7 +2421,7 @@ async function exportAuditReport() {
     if (!res.ok || data.error) throw new Error(data.message || "Failed to generate audit report.");
 
     const contentEl = document.getElementById('transcript-markdown-content');
-    if (contentEl) contentEl.innerText = data.report_markdown;
+    if (contentEl) contentEl.innerText = data.report_markdown || data.markdown || '';
     showModal('transcriptModal');
   } catch (err) {
     alert("Audit transcript export error: " + err.message);
@@ -2033,10 +2430,7 @@ async function exportAuditReport() {
 
 function copyTranscriptMarkdown() {
   const contentEl = document.getElementById('transcript-markdown-content');
-  if (contentEl) {
-    navigator.clipboard.writeText(contentEl.innerText);
-    alert("Academic mastery report copied to clipboard!");
-  }
+  if (contentEl) copyTextWithFeedback(contentEl.innerText, null);
 }
 
 // ---------------------------------------------------------------------------
@@ -2050,9 +2444,21 @@ function currentSocraticQuestion() {
   return `Explain the mechanics of ${state.activeConcept} in Python.`;
 }
 
-function switchSocraticConcept(conceptId) {
+async function switchSocraticConcept(conceptId) {
   if (!conceptId) return;
   state.activeConcept = conceptId;
+  try {
+    const qRes = await fetch(`/api/questions/${encodeURIComponent(conceptId)}`);
+    if (qRes.ok) {
+      const qData = await qRes.json();
+      if (qData && Array.isArray(qData.questions) && qData.questions.length > 0) {
+        state.conceptQuestions = qData.questions;
+        state.currentQuestionIdx = 0;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not load questions for Socratic switch:', err);
+  }
   initSocraticLab(true);
   renderSocraticLab();
 }
@@ -2071,35 +2477,43 @@ function initSocraticLab(forceReset = false) {
   ];
 }
 
-function renderSocraticLab() {
+function renderSocraticLab(isThinking = false) {
   const container = document.getElementById('socratic-thread-container');
   if (!container) return;
 
   container.innerHTML = `
     <div class="space-y-3 pb-4">
       ${state.socraticChat.map(msg => `
-        <div class="flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}">
+        <div class="flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} msg-enter">
           <div class="max-w-xl p-3.5 rounded-xl text-xs ${
             msg.role === 'user'
               ? 'bg-[#2a2a30] text-white border border-codex-border'
               : 'bg-codex-card text-zinc-200 border border-codex-border'
           }">
-            <div class="text-[10px] font-mono text-codex-muted mb-1 uppercase">${msg.role === 'user' ? 'Student' : 'Socratic Tutor'}</div>
+            <div class="text-[10px] font-mono text-codex-muted mb-1 uppercase">${msg.role === 'user' ? 'You' : 'Tutor'}</div>
             <p class="leading-relaxed whitespace-pre-wrap">${escapeHtml(msg.text)}</p>
           </div>
         </div>
       `).join('')}
+      ${isThinking ? `
+        <div class="flex items-start msg-enter">
+          <div class="px-3.5 py-2.5 rounded-xl bg-codex-card border border-codex-border text-cyan-400 flex items-center space-x-1.5 text-xs font-mono">
+            <span>Thinking</span>
+            <span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>
+          </div>
+        </div>
+      ` : ''}
     </div>
 
     <div class="pt-3 border-t border-codex-border">
       <div class="flex items-center space-x-2">
         <input id="socratic-chat-input" type="text"
-          placeholder="Explain the runtime mechanism to the Socratic tutor..."
+          placeholder="Explain your thinking to the tutor..."
           class="flex-1 bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-xs text-codex-text placeholder-codex-muted focus:border-codex-borderFocus"
           onkeydown="if(event.key==='Enter') sendSocraticMessage()">
         <button onclick="sendSocraticMessage()"
-          class="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition">
-          Respond
+          class="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition cursor-pointer">
+          Send
         </button>
       </div>
     </div>
@@ -2114,7 +2528,7 @@ async function sendSocraticMessage() {
   input.value = '';
 
   state.socraticChat.push({ role: 'user', text });
-  renderSocraticLab();
+  renderSocraticLab(true);
 
   try {
     const res = await fetch('/api/evaluate', {
@@ -2208,22 +2622,8 @@ function requestAnalogyQuick() {
 async function copyCode() {
   const codeEl = document.getElementById('lesson-code-block');
   const code = codeEl ? codeEl.innerText : '';
-  if (!code) return;
-  try {
-    await navigator.clipboard.writeText(code);
-  } catch (err) {
-    // Clipboard API can be unavailable outside a secure context; fall back to
-    // the legacy selection path so the button still works.
-    const helper = document.createElement('textarea');
-    helper.value = code;
-    helper.setAttribute('readonly', '');
-    helper.style.position = 'fixed';
-    helper.style.opacity = '0';
-    document.body.appendChild(helper);
-    helper.select();
-    document.execCommand('copy');
-    document.body.removeChild(helper);
-  }
+  const btnEl = document.getElementById('btn-copy-code');
+  await copyTextWithFeedback(code, btnEl, 'Copy Code');
 }
 
 // ---------------------------------------------------------------------------
@@ -2240,43 +2640,92 @@ function hideModal(id) {
 }
 
 async function openStudentModal() {
+  syncEvaluatorModeUI();
+  applyViewModePreference();
   showModal('studentModal');
   const list = document.getElementById('modal-students-list');
   if (!list) return;
 
-  list.innerHTML = '<div class="p-2 text-xs text-codex-muted">Loading learner profiles...</div>';
-  try {
-    const res = await fetch('/api/students');
-    const data = await res.json();
-    if (!res.ok || data.error) {
-      throw new Error(data.message || 'Could not load learner profiles.');
-    }
+  const student = state.activeStudent || { name: 'Student', target_goal: 'Master Python from fundamentals' };
+  const masteredCount = (state.frontier?.mastered || []).length;
+  const totalCount = (state.curriculum || []).length || 8;
+  const activeObj = (state.curriculum || []).find(c => c.id === state.activeConcept);
+  const activeTitle = activeObj ? activeObj.title.split('(')[0].trim() : state.activeConcept;
+  const qTotal = (state.conceptQuestions || []).length || 1;
+  const qNum = Math.min(qTotal, (state.currentQuestionIdx || 0) + 1);
 
-    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
-    if (profiles.length === 0) {
-      list.innerHTML = '<div class="p-2 text-xs text-codex-muted">No learner profiles found.</div>';
-      return;
-    }
+  // Show ONLY the current signed-in learner's status (no directory listing other students)
+  list.innerHTML = `
+    <div class="p-3 rounded-xl border border-cyan-500/40 bg-cyan-950/15 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-semibold text-white">${escapeHtml(student.name || 'Student')}</span>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">ACTIVE SESSION</span>
+      </div>
+      <div class="text-[11px] text-codex-secondary">${escapeHtml(student.target_goal || 'Master Python from fundamentals')}</div>
+      <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-cyan-500/20 text-[11px] font-mono">
+        <div class="p-2 rounded bg-black/30">
+          <div class="text-[10px] text-codex-muted">Chapters Mastered</div>
+          <div class="text-emerald-300 font-semibold">${masteredCount} / ${totalCount}</div>
+        </div>
+        <div class="p-2 rounded bg-black/30">
+          <div class="text-[10px] text-codex-muted">Resume Spot</div>
+          <div class="text-cyan-300 font-semibold truncate" title="${escapeHtml(activeTitle)}">${escapeHtml(activeTitle)} (Q${qNum}/${qTotal})</div>
+        </div>
+      </div>
+    </div>
+    <button type="button" onclick="switchAccountViaNameGate()"
+      class="w-full py-1.5 rounded-lg bg-[#202026] hover:bg-[#2a2a32] text-zinc-200 border border-codex-border text-xs font-mono transition cursor-pointer">
+      ⇄ Switch Learner Account
+    </button>
+  `;
+}
 
-    list.innerHTML = profiles.map(p => {
-      const isActive = p.student_id === data.active_student_id;
-      return `
-        <button type="button" data-student-id="${escapeHtml(p.student_id)}"
-          class="student-profile-option w-full text-left px-3 py-2 rounded-lg border ${isActive ? 'border-cyan-500/50 bg-cyan-950/20 text-white' : 'border-codex-border bg-[#18181c] text-codex-text hover:bg-codex-hover'} transition">
-          <span class="flex items-center justify-between gap-2">
-            <span class="truncate">${escapeHtml(p.name || p.student_id)}</span>
-            <span class="text-[10px] font-mono ${isActive ? 'text-cyan-400' : 'text-codex-muted'}">${isActive ? 'ACTIVE' : 'SWITCH'}</span>
-          </span>
-          <span class="block text-[10px] font-mono text-codex-muted mt-0.5 truncate">${escapeHtml(p.student_id)}</span>
-        </button>`;
-    }).join('');
+function switchAccountViaNameGate() {
+  hideModal('studentModal');
+  const input = document.getElementById('name-gate-input');
+  const err = document.getElementById('name-gate-error');
+  if (err) err.classList.add('hidden');
+  if (input) input.value = '';
+  showModal('nameGateModal');
+  if (input) input.focus();
+}
 
-    list.querySelectorAll('.student-profile-option').forEach(btn => {
-      btn.addEventListener('click', () => switchStudent(btn.dataset.studentId));
-    });
-  } catch (err) {
-    list.innerHTML = `<div class="p-2 text-xs text-rose-400">${escapeHtml(err.message || 'Could not load learner profiles.')}</div>`;
+function applyGuidedPracticeAnswer(btnEl) {
+  const ans = btnEl?.dataset?.answer || '';
+  const input = document.getElementById('lesson-answer-input');
+  if (input && ans) {
+    input.value = ans;
+    input.focus();
+    showToast('Worked answer placed into box — review it and click Evaluate Answer.', 'info');
   }
+}
+
+function openConceptInLiveTracer(conceptId) {
+  const presetMap = {
+    'py.variables': 'rebinding',
+    'py.lists_sequences': 'lists',
+    'py.for_loops': 'for_loop',
+    'py.functions': 'functions',
+  };
+  showView('ram');
+  loadTracerPreset(presetMap[conceptId] || 'rebinding', true);
+}
+
+async function skipPastGuidedQuestion(qId) {
+  await syncCursor(state.activeConcept, state.currentQuestionIdx);
+  if (qId) {
+    try {
+      await fetch('/api/students/cursor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ concept_id: state.activeConcept, question_id: qId, reset_failure: true })
+      });
+      if (state.sessionCursor?.consecutive_failures) {
+        state.sessionCursor.consecutive_failures[qId] = 0;
+      }
+    } catch (e) {}
+  }
+  nextQuestion();
 }
 
 async function switchStudent(studentId) {
@@ -2299,9 +2748,343 @@ async function switchStudent(studentId) {
     await fetchSystemStatus();
     await fetchCurriculum();
     await loadLesson(state.activeConcept);
+    initSocraticLab(true);
+    if (state.activeView === 'dag') renderDAGView();
+    if (state.activeView === 'plan') await refreshDailyPlan();
+    if (state.activeView === 'audit') await refreshAuditTrail();
+    if (state.activeView === 'socratic') renderSocraticLab();
   } catch (err) {
     if (list) {
       list.innerHTML = `<div class="p-2 text-xs text-rose-400">${escapeHtml(err.message || 'Could not switch learner.')}</div>`;
     }
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// 11. LIVE STEP-BY-STEP PYTHON EXECUTION TRACER & FOCUSED STUDENT VIEW MODE
+// ---------------------------------------------------------------------------
+const TRACER_PRESETS = {
+  rebinding: "a = 10\nb = a\na = 25\nprint('a:', a, 'b:', b)",
+  lists: "nums = [1, 2, 3]\nalias = nums\nnums.append(99)\nprint('nums:', nums, 'alias:', alias)",
+  for_loop: "total = 0\nfor i in range(1, 5):\n    total = total + i\nprint('sum =', total)",
+  functions: "def double_it(n):\n    result = n * 2\n    return result\n\nans = double_it(7)\nprint('ans =', ans)"
+};
+
+let tracerState = {
+  steps: [],
+  currentIndex: 0
+};
+
+function loadTracerPreset(key, autoRun = true) {
+  const input = document.getElementById('tracer-code-input');
+  if (!input) return;
+  input.value = TRACER_PRESETS[key] || TRACER_PRESETS.rebinding;
+  if (autoRun) runCodeTracer();
+}
+
+async function runCodeTracer() {
+  const input = document.getElementById('tracer-code-input');
+  const stage = document.getElementById('tracer-stage');
+  const controls = document.getElementById('tracer-controls');
+  const errBox = document.getElementById('tracer-error-box');
+  if (!input) return;
+
+  const code = input.value;
+  if (!code.trim()) return;
+
+  if (errBox) errBox.classList.add('hidden');
+  try {
+    const res = await fetch('/api/memory/trace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, max_steps: 80 })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error && !Array.isArray(data.steps)) {
+      throw new Error(data.error || data.message || 'Trace failed.');
+    }
+
+    tracerState.steps = Array.isArray(data.steps) ? data.steps : [];
+    tracerState.currentIndex = 0;
+
+    if (tracerState.steps.length > 0) {
+      if (stage) stage.classList.remove('hidden');
+      if (controls) controls.classList.remove('hidden');
+      renderTracerFrame(0);
+    }
+
+    if (data.error) {
+      if (errBox) {
+        errBox.classList.remove('hidden');
+        errBox.innerText = data.error;
+      }
+    }
+  } catch (err) {
+    if (errBox) {
+      errBox.classList.remove('hidden');
+      errBox.innerText = err.message || 'Error executing trace.';
+    }
+  }
+}
+
+function stepTracer(delta) {
+  if (!tracerState.steps.length) return;
+  const nextIdx = Math.max(0, Math.min(tracerState.steps.length - 1, tracerState.currentIndex + delta));
+  tracerState.currentIndex = nextIdx;
+  renderTracerFrame(nextIdx);
+}
+
+function renderTracerFrame(idx) {
+  const frame = tracerState.steps[idx];
+  if (!frame) return;
+
+  const badge = document.getElementById('tracer-step-badge');
+  const lineEl = document.getElementById('tracer-current-line');
+  const frameEl = document.getElementById('tracer-frame-label');
+  const varsEl = document.getElementById('tracer-vars-list');
+  const heapEl = document.getElementById('tracer-heap-list');
+  const stdoutEl = document.getElementById('tracer-stdout-box');
+
+  if (badge) badge.innerText = `Step ${idx + 1} / ${tracerState.steps.length}`;
+  if (lineEl) lineEl.innerText = `Line ${frame.lineno}: ${frame.code_line || ''}`;
+  if (frameEl) {
+    const retSuffix = frame.return_value !== undefined ? ` -> return ${frame.return_value}` : '';
+    frameEl.innerText = `Frame: ${frame.frame}${retSuffix}`;
+  }
+  if (stdoutEl) stdoutEl.innerText = frame.stdout ? frame.stdout : '(no output yet)';
+
+  if (varsEl) {
+    const vars = Array.isArray(frame.variables) ? frame.variables : [];
+    varsEl.innerHTML = vars.length === 0
+      ? '<span class="text-zinc-500 text-[11px]">No variables bound yet</span>'
+      : vars.map(v => `
+        <div class="flex items-center justify-between px-2 py-1 rounded ${v.changed ? 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-200' : 'bg-black/40 border border-zinc-800 text-zinc-300'} text-[11px]">
+          <span class="font-semibold">${escapeHtml(v.name)}</span>
+          <span class="truncate max-w-[130px]" title="${escapeHtml(v.value)}">${escapeHtml(v.value)} <span class="text-zinc-500 text-[9px]">${escapeHtml(v.address)}</span></span>
+        </div>
+      `).join('');
+  }
+
+  if (heapEl) {
+    const heap = Array.isArray(frame.heap) ? frame.heap : [];
+    heapEl.innerHTML = heap.length === 0
+      ? '<span class="text-zinc-500 text-[11px]">Heap empty</span>'
+      : heap.map(h => `
+        <div class="flex items-center justify-between px-2 py-1 rounded bg-black/40 border border-zinc-800 text-[11px] text-zinc-300">
+          <span class="text-cyan-300">${escapeHtml(h.address)}</span>
+          <span class="truncate max-w-[140px]">${escapeHtml(h.type)}: ${escapeHtml(h.value)}</span>
+        </div>
+      `).join('');
+  }
+}
+
+function applyViewModePreference() {
+  const focusOnly = localStorage.getItem('archalearn_focus_mode') === '1';
+  ['rag', 'audit'].forEach(viewName => {
+    const tab = document.querySelector(`[data-nav-view="${viewName}"]`);
+    const sideBtn = document.getElementById(`nav-btn-${viewName}`);
+    if (tab) tab.classList.toggle('hidden', focusOnly);
+    if (sideBtn) sideBtn.classList.toggle('hidden', focusOnly);
+  });
+  const btn = document.getElementById('modal-view-mode-btn');
+  if (btn) {
+    btn.innerText = focusOnly ? 'Focused Student' : 'Full Workspace';
+  }
+  if (focusOnly && (state.activeView === 'rag' || state.activeView === 'audit')) {
+    showView('home');
+  }
+}
+
+function togglePortfolioViewMode() {
+  const current = localStorage.getItem('archalearn_focus_mode') === '1';
+  localStorage.setItem('archalearn_focus_mode', current ? '0' : '1');
+  applyViewModePreference();
+  showToast(
+    current ? 'Full Workspace tabs enabled (Study Notes & Transcript).' : 'Focused Student mode enabled.',
+    'info'
+  );
+}
+
+
+// ---------------------------------------------------------------------------
+// 12. DARK / LIGHT THEME TOGGLE & ANIMATION
+// ---------------------------------------------------------------------------
+function applySavedTheme() {
+  const saved = localStorage.getItem('archalearn_theme') || 'dark';
+  const isLight = saved === 'light';
+  document.documentElement.classList.toggle('theme-light', isLight);
+  const moon = document.getElementById('theme-icon-moon');
+  const sun = document.getElementById('theme-icon-sun');
+  if (moon) moon.classList.toggle('hidden', isLight);
+  if (sun) sun.classList.toggle('hidden', !isLight);
+}
+
+function toggleTheme() {
+  const nextIsLight = !document.documentElement.classList.contains('theme-light');
+  document.documentElement.classList.toggle('theme-light', nextIsLight);
+  localStorage.setItem('archalearn_theme', nextIsLight ? 'light' : 'dark');
+
+  const moon = document.getElementById('theme-icon-moon');
+  const sun = document.getElementById('theme-icon-sun');
+  if (moon) moon.classList.toggle('hidden', nextIsLight);
+  if (sun) sun.classList.toggle('hidden', !nextIsLight);
+
+  const activeIcon = nextIsLight ? sun : moon;
+  if (activeIcon) {
+    activeIcon.classList.remove('theme-icon-spin');
+    void activeIcon.offsetWidth;
+    activeIcon.classList.add('theme-icon-spin');
+  }
+  showToast(nextIsLight ? 'Switched to Light Theme' : 'Switched to Dark Theme', 'info');
+}
+
+// ---------------------------------------------------------------------------
+// 13. RE-LOGIN TODAY STUDY RECALL CHECK & REPORT GENERATOR
+// ---------------------------------------------------------------------------
+let activeRecallChallenge = null;
+let lastRecallReportMarkdown = '';
+
+function maybeShowRecallModal(challenge) {
+  if (!challenge || !challenge.concept_id || !challenge.prompt) return;
+  const studentKey = state.activeStudent?.student_id || 'student';
+  const sessionKey = `archalearn_recall_done_${studentKey}`;
+  if (sessionStorage.getItem(sessionKey) === '1') return;
+
+  activeRecallChallenge = challenge;
+  const qPhase = document.getElementById('recall-question-phase');
+  const rPhase = document.getElementById('recall-report-phase');
+  const summaryEl = document.getElementById('recall-context-summary');
+  const badgeEl = document.getElementById('recall-concept-badge');
+  const promptEl = document.getElementById('recall-question-prompt');
+  const hintEl = document.getElementById('recall-hint-row');
+  const inputEl = document.getElementById('recall-answer-input');
+
+  if (qPhase) qPhase.classList.remove('hidden');
+  if (rPhase) rPhase.classList.add('hidden');
+  if (summaryEl) {
+    const studiedList = Array.isArray(challenge.studied_concepts_today) ? challenge.studied_concepts_today.join(', ') : challenge.concept_title;
+    summaryEl.innerText = `You practiced ${challenge.attempts_today || 1} check(s) today (${studiedList}). Answer this quick recall prompt to verify retention and generate your progress report.`;
+  }
+  if (badgeEl) badgeEl.innerText = `${challenge.concept_title} (${challenge.current_mastery_pct || 0}% current)`;
+  if (promptEl) promptEl.innerText = challenge.prompt;
+  if (hintEl) {
+    if (challenge.hint) {
+      hintEl.innerText = `Hint: ${challenge.hint}`;
+      hintEl.classList.remove('hidden');
+    } else {
+      hintEl.classList.add('hidden');
+    }
+  }
+  if (inputEl) inputEl.value = '';
+  showModal('recallModal');
+}
+
+function skipRecallCheck() {
+  const studentKey = state.activeStudent?.student_id || 'student';
+  sessionStorage.setItem(`archalearn_recall_done_${studentKey}`, '1');
+  hideModal('recallModal');
+}
+
+async function submitRecallAnswer() {
+  if (!activeRecallChallenge) return;
+  const input = document.getElementById('recall-answer-input');
+  const btn = document.getElementById('recall-submit-btn');
+  const answer = input ? input.value.trim() : '';
+  if (!answer) {
+    showToast('Please enter a recall response or click Skip to Lesson.', 'warning');
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.innerText = 'Checking & Building Report...'; }
+
+  try {
+    const res = await fetch('/api/students/recall-submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        concept_id: activeRecallChallenge.concept_id,
+        question_id: activeRecallChallenge.question_id,
+        question_prompt: activeRecallChallenge.prompt,
+        student_answer: answer
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.message || 'Recall submission failed.');
+
+    const studentKey = state.activeStudent?.student_id || 'student';
+    sessionStorage.setItem(`archalearn_recall_done_${studentKey}`, '1');
+
+    const qPhase = document.getElementById('recall-question-phase');
+    const rPhase = document.getElementById('recall-report-phase');
+    const banner = document.getElementById('recall-result-banner');
+    const statsGrid = document.getElementById('recall-report-stats');
+    const mdPre = document.getElementById('recall-report-markdown');
+
+    const rr = data.recall_result || {};
+    const rs = data.report_summary || {};
+    lastRecallReportMarkdown = data.report_markdown || '';
+
+    if (qPhase) qPhase.classList.add('hidden');
+    if (rPhase) rPhase.classList.remove('hidden');
+
+    if (banner) {
+      banner.className = rr.is_correct
+        ? 'p-3 rounded-xl border border-emerald-500/40 bg-emerald-950/30 text-xs space-y-1'
+        : 'p-3 rounded-xl border border-amber-500/40 bg-amber-950/30 text-xs space-y-1';
+      banner.innerHTML = `
+        <div class="font-mono font-bold ${rr.is_correct ? 'text-emerald-400' : 'text-amber-400'}">
+          ${rr.is_correct ? 'Recall Verified' : 'Needs Review'} (${Math.round((Number(rr.score) || 0) * 100)}%)
+        </div>
+        <p class="text-codex-text leading-relaxed">${escapeHtml(rr.feedback || rr.diagnosis || '')}</p>
+      `;
+    }
+
+    if (statsGrid) {
+      statsGrid.innerHTML = `
+        <div class="p-2 rounded-lg bg-[#18181c] border border-codex-border">
+          <div class="text-[9px] text-codex-muted">RECALL SCORE</div>
+          <div class="text-sm font-bold text-cyan-300">${Math.round((Number(rr.score) || 0) * 100)}%</div>
+        </div>
+        <div class="p-2 rounded-lg bg-[#18181c] border border-codex-border">
+          <div class="text-[9px] text-codex-muted">TOPIC MASTERY</div>
+          <div class="text-sm font-bold text-emerald-300">${rr.updated_mastery_pct || 0}%</div>
+        </div>
+        <div class="p-2 rounded-lg bg-[#18181c] border border-codex-border">
+          <div class="text-[9px] text-codex-muted">CHAPTERS DONE</div>
+          <div class="text-sm font-bold text-white">${rs.mastered_count || 0}/${rs.total_concepts || 8}</div>
+        </div>
+        <div class="p-2 rounded-lg bg-[#18181c] border border-codex-border">
+          <div class="text-[9px] text-codex-muted">AUDIT SEAL</div>
+          <div class="text-xs font-bold text-cyan-400 truncate">${escapeHtml(String(rs.audit_hash || '').slice(0, 8))}</div>
+        </div>
+      `;
+    }
+
+    if (mdPre) mdPre.innerText = lastRecallReportMarkdown;
+    await fetchSystemStatus();
+    await fetchCurriculum();
+  } catch (err) {
+    showToast(err.message || 'Could not evaluate recall check.', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = 'Check Recall & Create Report'; }
+  }
+}
+
+async function copyRecallReport(btnEl) {
+  await copyTextWithFeedback(lastRecallReportMarkdown, btnEl, 'Copy Report');
+}
+
+function downloadRecallReport() {
+  if (!lastRecallReportMarkdown) return;
+  const blob = new Blob([lastRecallReportMarkdown], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const slug = (state.activeStudent?.name || 'student').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  a.href = url;
+  a.download = `archalearn_recall_report_${slug}.md`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Downloaded recall report (.md).', 'success');
 }

@@ -29,7 +29,7 @@ const CONCEPT_VIDEO_STORYBOARDS = {
             </div>
             <div class="p-3.5 bg-zinc-900/90 rounded-xl border border-zinc-800 text-xs font-mono text-zinc-300 max-w-xs leading-relaxed space-y-1">
               <div class="text-amber-400 font-bold flex items-center space-x-1">
-                <span>⚡ Golden Rule:</span>
+                <span>Golden Rule:</span>
               </div>
               <p class="text-[11px] text-zinc-300">
                 '=' is an ACTION ARROW. Python calculates the value on the right first, and binds the name tag on the left.
@@ -87,7 +87,7 @@ const CONCEPT_VIDEO_STORYBOARDS = {
               </div>
             </div>
             <div class="px-4 py-1.5 rounded-lg bg-rose-950/40 border border-rose-800/40 text-[11px] font-mono text-rose-300 text-center">
-              ⚠ If you do <code class="text-white font-bold">x = y</code> directly, x becomes 20 and 10 is destroyed forever!
+              Note: If you do <code class="text-white font-bold">x = y</code> directly, x becomes 20 and 10 is destroyed forever!
             </div>
           </div>
         `
@@ -546,7 +546,7 @@ const QUESTION_VIDEO_STORYBOARDS = {
             <div class="p-3.5 rounded-xl bg-rose-950/30 border border-rose-500/50 text-center">
               <span class="text-[10px] font-mono text-rose-400 uppercase">Math Algebra</span>
               <div class="text-xl font-mono text-white mt-1">x = x + 1</div>
-              <span class="text-[10px] text-rose-300 font-mono mt-1 block">❌ Impossible (No solution)</span>
+              <span class="text-[10px] text-rose-300 font-mono mt-1 block">Impossible (No solution)</span>
             </div>
             <div class="text-2xl text-zinc-500">&ne;</div>
             <div class="p-3.5 rounded-xl bg-cyan-950/30 border border-cyan-500/50 glow-box-cyan text-center">
@@ -724,7 +724,7 @@ const QUESTION_VIDEO_STORYBOARDS = {
         render: () => `
           <div class="flex flex-col items-center space-y-2 py-1">
             <div class="p-2.5 rounded bg-rose-950/50 border border-rose-500 text-rose-300 text-xs font-mono text-center">
-              ❌ If you do: <code>x = y</code><br>
+              Warning: If you do <code>x = y</code>,<br>
               Cup x becomes 20, and 10 is destroyed forever!
             </div>
             <div class="flex space-x-6">
@@ -890,6 +890,192 @@ const QUESTION_VIDEO_STORYBOARDS = {
         `
       }
     ]
+  },
+
+  "q_ops_01": {
+    title: "True Division (/) vs Floor Division (//)",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Dividing 7 by 2",
+        narration: "Let's test 7 divided by 2 using both division operators in Python 3.",
+        render: () => `
+          <div class="flex items-center space-x-6 font-mono text-sm py-2">
+            <div class="p-3 rounded-lg bg-[#16161a] border border-cyan-500/40 text-cyan-300">7 / 2</div>
+            <div class="text-zinc-500">vs</div>
+            <div class="p-3 rounded-lg bg-[#16161a] border border-emerald-500/40 text-emerald-300">7 // 2</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: '/' Returns Exact Float",
+        narration: "Single slash '/' ALWAYS returns a floating-point decimal (3.5), even when numbers divide evenly like 6 / 2 -> 3.0.",
+        render: () => `
+          <div class="p-4 rounded-xl bg-cyan-950/30 border border-cyan-500/50 text-center font-mono text-sm">
+            <div class="text-cyan-300 font-bold">7 / 2 = 3.5</div>
+            <div class="text-[11px] text-zinc-400 mt-1">Return type: &lt;class 'float'&gt;</div>
+          </div>
+        `
+      },
+      {
+        id: 3,
+        title: "Scene 3: '//' Floors Down to Quotient",
+        narration: "Double slash '//' performs floor division, chopping the fractional remainder toward negative infinity to produce whole int 3.",
+        render: () => `
+          <div class="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/50 text-center font-mono text-sm">
+            <div class="text-emerald-300 font-bold">7 // 2 = 3</div>
+            <div class="text-[11px] text-zinc-400 mt-1">Return type: &lt;class 'int'&gt; (remainder dropped)</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_cond_01": {
+    title: "Independent 'if' Chains vs Mutually Exclusive 'elif'",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Two Separate 'if' Statements",
+        narration: "With two standalone 'if' statements, Python tests EVERY condition independently — so both blocks can execute on x = 90.",
+        render: () => `
+          <div class="flex space-x-3 font-mono text-xs">
+            <div class="p-3 rounded-lg bg-amber-950/30 border border-amber-500/40 text-amber-200">if score &gt;= 80: &check;</div>
+            <div class="p-3 rounded-lg bg-amber-950/30 border border-amber-500/40 text-amber-200">if score &gt;= 60: &check;</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Exclusive 'if / elif' Branch",
+        narration: "Using 'if ... elif' chains branches together: the moment ONE branch succeeds, all remaining 'elif' / 'else' branches are skipped.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/50 font-mono text-xs text-center space-y-1">
+            <div class="text-emerald-300 font-bold">if True &rarr; Runs FIRST match only</div>
+            <div class="text-zinc-500 line-through">elif / else skipped</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_lists_01": {
+    title: "Zero-Based List Indexing vs Out-of-Bounds",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Offset Counting Starts at 0",
+        narration: "In fruits = ['apple', 'banana', 'cherry'], the first item lives at offset 0. Index 1 moves 1 step right to 'banana'!",
+        render: () => `
+          <div class="flex space-x-2 font-mono text-xs py-2">
+            <div class="px-3 py-2 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">[0] 'apple'</div>
+            <div class="px-3 py-2 rounded bg-emerald-950/50 border border-emerald-400 text-emerald-300 font-bold">[1] 'banana'</div>
+            <div class="px-3 py-2 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">[2] 'cherry'</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Negative Index -1 Hits the Tail",
+        narration: "Using fruits[-1] walks backwards from the end cleanly without counting total list length.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/40 font-mono text-xs text-center">
+            <div class="text-cyan-300 font-bold">fruits[-1] == 'cherry' | fruits[1] == 'banana'</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_loops_01": {
+    title: "How range(1, 5) Builds Half-Open Intervals",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Start Inclusive, Stop Exclusive",
+        narration: "range(1, 5) begins at 1 (inclusive) and stops BEFORE hitting 5 (exclusive), yielding 5 - 1 = 4 numbers.",
+        render: () => `
+          <div class="flex items-center space-x-2 font-mono text-xs py-2">
+            <span class="px-2.5 py-1.5 rounded bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 font-bold">1</span>
+            <span class="px-2.5 py-1.5 rounded bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 font-bold">2</span>
+            <span class="px-2.5 py-1.5 rounded bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 font-bold">3</span>
+            <span class="px-2.5 py-1.5 rounded bg-emerald-950/40 border border-emerald-500/50 text-emerald-300 font-bold">4</span>
+            <span class="px-2.5 py-1.5 rounded bg-rose-950/40 border border-rose-500/40 text-rose-400 line-through">5</span>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Final List Output",
+        narration: "Wrapping it with list(range(1, 5)) returns [1, 2, 3, 4].",
+        render: () => `
+          <div class="p-3 rounded-lg bg-[#16161a] border border-cyan-500/40 font-mono text-xs text-cyan-300 text-center">
+            list(range(1, 5)) &rarr; [1, 2, 3, 4]
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_while_01": {
+    title: "Stopping Infinite Loops by Mutating Loop State",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Condition Must Eventually Flip False",
+        narration: "If a while condition stays True forever (e.g. count is never incremented), the CPU spins infinitely.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-rose-950/30 border border-rose-500/40 font-mono text-xs text-center text-rose-300">
+            while count &lt; 3: # count stuck at 0 forever &rarr; &#8734; Loop!
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Mutate State or Call break",
+        narration: "Update the tested variable inside the loop body (count += 1) OR exit explicitly with a guarded 'break' statement.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center text-emerald-300">
+            count += 1 &rarr; reaches 3 &rarr; condition becomes False!
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_fn_01": {
+    title: "print() Screen Display vs return Value Handback",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: print() Leaves Caller With None",
+        narration: "print() writes text pixels for humans, then exits returning Python's default empty object: None.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-rose-950/30 border border-rose-500/40 font-mono text-xs text-center">
+            <div class="text-rose-300">def f(x): print(x + 1)</div>
+            <div class="text-zinc-400 mt-1">res = f(5) &rarr; res is <span class="text-rose-400 font-bold">None</span>!</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: return Hands Value Back to Caller",
+        narration: "return immediately terminates the function frame and hands the computed object back into the caller's variable.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center">
+            <div class="text-emerald-300">def f(x): return x + 1</div>
+            <div class="text-cyan-300 mt-1">res = f(5) &rarr; res holds <span class="font-bold">6</span>!</div>
+          </div>
+        `
+      }
+    ]
   }
 };
 
@@ -908,7 +1094,7 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "You treated '=' as an algebraic equation balance. In math, x cannot equal x + 1. But in Python, '=' is an assignment command, not an equation!",
         render: () => `
           <div class="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/60 text-center space-y-1.5 font-sans">
-            <div class="text-amber-400 font-mono font-bold text-xs uppercase">⚠ Mental Trap Detected</div>
+            <div class="text-amber-400 font-mono font-bold text-xs uppercase">Mental Trap Detected</div>
             <p class="text-xs text-zinc-200">
               You are thinking of <code>x = x + 1</code> as an equation to be solved. In Python, there is no equation to solve!
             </p>
@@ -955,7 +1141,7 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "Now apply this exact two-step rule to the follow-up question directly below!",
         render: () => `
           <div class="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/40 text-center font-mono text-xs">
-            👇 Scroll down to answer the Follow-up Question below!
+            Next: Scroll down to answer the Follow-up Question below.
           </div>
         `
       }
@@ -973,7 +1159,7 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "You assumed 'b = a' created a permanent mirror link between variables. In Python, variables are NEVER linked together!",
         render: () => `
           <div class="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/60 text-center space-y-1.5 font-sans">
-            <div class="text-amber-400 font-mono font-bold text-xs uppercase">⚠ The Mirror Myth</div>
+            <div class="text-amber-400 font-mono font-bold text-xs uppercase">The Mirror Myth</div>
             <p class="text-xs text-zinc-200">
               <code>b = a</code> does NOT create a live cable or spreadsheet formula. It only takes a one-time photo!
             </p>
@@ -1013,7 +1199,7 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "Complete the follow-up question below to prove you understand reference snapshots!",
         render: () => `
           <div class="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/40 text-center font-mono text-xs">
-            👇 Scroll down to answer the Follow-up Question below!
+            Next: Scroll down to answer the Follow-up Question below.
           </div>
         `
       }
@@ -1031,7 +1217,7 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "If you write 'x = y' without saving x first, x immediately takes y's value (20), and 10 is wiped out from computer memory forever!",
         render: () => `
           <div class="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/60 text-center space-y-1.5">
-            <div class="text-rose-400 font-mono font-bold text-xs uppercase">❌ Irrevocable Data Loss</div>
+            <div class="text-rose-400 font-mono font-bold text-xs uppercase">Irrevocable Data Loss</div>
             <p class="text-xs text-zinc-200">
               When you do <code>x = y</code>, the value <code>10</code> inside <code>x</code> is overwritten immediately!
             </p>
@@ -1070,7 +1256,172 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         narration: "Now write the 3 lines of code for the transfer variables below!",
         render: () => `
           <div class="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/40 text-center font-mono text-xs">
-            👇 Scroll down to write the swap code in the Follow-up Question below!
+            Next: Scroll down to write the swap code in the Follow-up Question below.
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_types_01": {
+    title: "Remedial Explainer: Quotes Turn Digits Into Text Tapes ('5' + '5' = '55')",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Why '\"5\" + \"5\"' Does Not Equal 10",
+        narration: "Any characters wrapped in quotes are Strings (paper tapes), not numbers! Joining two tapes glues them end-to-end as '55'.",
+        render: () => `
+          <div class="flex items-center space-x-4 font-mono text-xs">
+            <div class="p-3 rounded-lg bg-purple-950/40 border border-purple-500/50 text-purple-200">"5" (str)</div>
+            <span class="text-amber-400">+</span>
+            <div class="p-3 rounded-lg bg-purple-950/40 border border-purple-500/50 text-purple-200">"5" (str)</div>
+            <span class="text-zinc-400">=</span>
+            <div class="p-3 rounded-lg bg-amber-950/40 border border-amber-500/60 text-amber-300 font-bold">"55" (Concatenated)</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Use int() When You Want Math",
+        narration: "Without quotes (5 + 5), Python uses counting marbles and produces 10. With strings, int('5') converts text into integers first.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center">
+            int("5") + int("5") &rarr; <span class="text-emerald-300 font-bold">10</span>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_types_02": {
+    title: "Remedial Explainer: Strong Typing Requires Explicit int(age)",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Python Never Guesses Between Text & Numbers",
+        narration: "Adding string age = '18' directly to 1 triggers a TypeError because Python refuses implicit coercion.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-rose-950/40 border border-rose-500/50 font-mono text-xs text-center text-rose-300">
+            '18' + 1 &rarr; TypeError: can only concatenate str to str
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Explicit Scanner int(age) + 1",
+        narration: "Wrap the string in int(age) so Python parses '18' into integer 18 before adding 1 to get 19.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center text-emerald-300">
+            int(age) + 1 &rarr; 19
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_ops_01": {
+    title: "Remedial Explainer: True Division '/' vs Floor Division '//'",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Decimal Precision vs Rounding Down",
+        narration: "7 / 2 returns float 3.5. Double slash 7 // 2 performs floor division toward negative infinity, returning integer 3.",
+        render: () => `
+          <div class="flex items-center space-x-6 font-mono text-xs">
+            <div class="p-3 bg-[#141416] border border-cyan-500/60 rounded-lg">7 / 2 = <span class="text-cyan-300 font-bold">3.5 (float)</span></div>
+            <div class="p-3 bg-[#141416] border border-emerald-500/60 rounded-lg">7 // 2 = <span class="text-emerald-300 font-bold">3 (int)</span></div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_cond_01": {
+    title: "Remedial Explainer: Sequential 'if' vs Mutually Exclusive 'elif'",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Independent 'if' Tests Every Gate",
+        narration: "Multiple 'if' blocks are checked independently—multiple can run! An 'if/elif/else' chain stops permanently at the FIRST True branch.",
+        render: () => `
+          <div class="grid grid-cols-2 gap-4 font-mono text-xs">
+            <div class="p-3 bg-amber-950/30 border border-amber-500/50 rounded-lg">if / if: Evaluates ALL branches</div>
+            <div class="p-3 bg-emerald-950/30 border border-emerald-500/50 rounded-lg">if / elif: Stops at FIRST match</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_lists_01": {
+    title: "Remedial Explainer: Zero-Based Indexing Starts at Offset 0",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Index Represents Memory Steps From Start",
+        narration: "Index 0 means 0 steps from the start of the list ('apple'). Index 1 skips the first element and grabs 'banana'!",
+        render: () => `
+          <div class="flex items-center space-x-3 font-mono text-xs">
+            <div class="p-2.5 bg-emerald-950/40 border border-emerald-500 rounded">[0] 'apple'</div>
+            <div class="p-2.5 bg-zinc-900 border border-zinc-700 rounded">[1] 'banana'</div>
+            <div class="p-2.5 bg-zinc-900 border border-zinc-700 rounded">[2] 'cherry'</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_loops_01": {
+    title: "Remedial Explainer: Half-Open Intervals in range(start, stop)",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Start Is Included, Stop Is Excluded",
+        narration: "range(1, 5) produces [1, 2, 3, 4]. It stops BEFORE reaching 5 (so count = stop - start = 4 items).",
+        render: () => `
+          <div class="p-3 bg-[#141416] border border-cyan-500/50 rounded-xl font-mono text-xs text-center">
+            list(range(1, 5)) &rarr; <span class="text-cyan-300 font-bold">[1, 2, 3, 4]</span> <span class="text-rose-400 line-through">5</span>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_while_01": {
+    title: "Remedial Explainer: Preventing Infinite While Loops",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Update State or Use Break",
+        narration: "A while loop runs infinitely if its condition never turns False. Always update loop state (e.g. count += 1) or execute 'break'!",
+        render: () => `
+          <div class="p-3 bg-amber-950/30 border border-amber-500/50 rounded-xl font-mono text-xs text-center">
+            Update loop variable inside body &rarr; condition eventually turns <span class="text-emerald-300">False</span>!
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_fn_01": {
+    title: "Remedial Explainer: print() Displays vs return Hands Back Data",
+    duration: "0:40",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Why Printing Only Returns None",
+        narration: "print() writes characters to the screen and evaluates to None. Only 'return' hands a reusable value back to the caller.",
+        render: () => `
+          <div class="grid grid-cols-2 gap-4 font-mono text-xs">
+            <div class="p-3 bg-rose-950/30 border border-rose-500/50 rounded-lg">print(x): screen only &rarr; returns None</div>
+            <div class="p-3 bg-emerald-950/30 border border-emerald-500/50 rounded-lg">return x: sends value back to caller</div>
           </div>
         `
       }
@@ -1092,7 +1443,7 @@ class ConceptVideoEngine {
 
   loadStoryboard(conceptId, questionId = null, isRemedial = false) {
     this.currentConcept = conceptId || this.currentConcept;
-    this.currentQuestionId = questionId || this.currentQuestionId;
+    this.currentQuestionId = questionId;
     this.isRemedial = !!isRemedial;
     this.sceneIndex = 0;
     this.stop();
@@ -1187,7 +1538,7 @@ class ConceptVideoEngine {
 
     if (titleEl) {
       if (this.isRemedial) {
-        titleEl.innerHTML = `<span class="text-amber-400 font-bold flex items-center space-x-1.5"><span>🎬</span><span>Remedial Explainer:</span></span> <span class="text-zinc-200">${sb.title}</span>`;
+        titleEl.innerHTML = `<span class="text-amber-400 font-bold">Remedial Explainer:</span> <span class="text-zinc-200">${sb.title}</span>`;
       } else {
         titleEl.innerHTML = `<span class="text-cyan-400 font-medium">Concept Explainer:</span> <span class="text-white">${sb.title}</span>`;
       }

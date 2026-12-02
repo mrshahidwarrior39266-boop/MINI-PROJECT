@@ -365,11 +365,90 @@ def test_api_milestones_complete_integration(live_server):
         f"{live_server}/api/evaluate",
         {
             "concept_id": "synthesis",
-            "question_id": "syn_variables_conditionals_01",
+            "challenge_id": "syn_variables_conditionals_01",
             "student_answer": "if a > b:\n    temp = a\n    a = b\n    b = temp"
         }
     )
     assert status == 200
     assert syn_eval["is_correct"] is True
+    assert "updated_concepts" in syn_eval
+
+    # Milestone 4: Reject meaningless long text on synthesis
+    status, syn_bad = _json_request(
+        f"{live_server}/api/evaluate",
+        {
+            "concept_id": "synthesis",
+            "challenge_id": "syn_variables_conditionals_01",
+            "student_answer": "this is completely unrelated filler text with twenty plus characters"
+        }
+    )
+    assert status == 200
+    assert syn_bad["is_correct"] is False
+
+
+def test_api_milestone2_and_3_qa_edge_cases(live_server):
+    # AST verifier returns actual final_state for failed swaps
+    status, bad_swap = _json_request(
+        f"{live_server}/api/verify-logic",
+        {"code": "x = 99\ny = x", "initial_state": {"x": 10, "y": 20}}
+    )
+    assert status == 200
+    assert bad_swap["is_valid"] is False
+    assert bad_swap["has_data_loss"] is True
+    assert bad_swap["final_state"]["x"] == 99
+    assert bad_swap["final_state"]["y"] == 99
+
+    # Audit trail verification & transcript fields
+    status, verify = _json_request(f"{live_server}/api/audit-trail/verify")
+    assert status == 200
+    assert verify["tamper_detected"] is False
+    assert verify["blocks_verified"] == verify["total_records"]
+
+    status, report = _json_request(f"{live_server}/api/audit-trail/report")
+    assert status == 200
+    assert "Student Mastery Transcript" in report["report_markdown"]
+    assert report["report_markdown"] == report["markdown"]
+
+    # Evaluator mode toggle validates input and switches cleanly
+    status, bad_mode = _json_request(
+        f"{live_server}/api/evaluator/mode", {"mode": "invalid_mode"}
+    )
+    assert status == 400
+    status, rule_mode = _json_request(
+        f"{live_server}/api/evaluator/mode", {"mode": "rule_fallback"}
+    )
+    assert status == 200
+    assert rule_mode["evaluator_mode"] == "rule_fallback"
+
+    # Milestone 3: single sample doc lookup (MD & PDF) + PDF binary ingestion + chunk inspection
+    status, md_doc = _json_request(
+        f"{live_server}/api/rag/sample-docs?doc=control_flow_and_data_structures.md"
+    )
+    assert status == 200
+    assert md_doc["filename"] == "control_flow_and_data_structures.md"
+    assert len(md_doc["content"]) > 100
+
+    status, pdf_doc = _json_request(
+        f"{live_server}/api/rag/sample-docs?doc=python_functions_reference.pdf"
+    )
+    assert status == 200
+    assert pdf_doc["is_pdf"] is True
+    assert "FUNCTION" in pdf_doc["content"].upper()
+
+    status, pdf_ingest = _json_request(
+        f"{live_server}/api/rag/ingest",
+        {"sample_doc": "python_functions_reference.pdf"}
+    )
+    assert status == 200
+    assert pdf_ingest["format"] == "pdf"
+    assert pdf_ingest["chunks_extracted"] >= 1
+    first_chunk_id = pdf_ingest["chunks"][0]["chunk_id"]
+
+    status, chunk_detail = _json_request(
+        f"{live_server}/api/rag/chunk/{urllib.parse.quote(first_chunk_id)}"
+    )
+    assert status == 200
+    assert chunk_detail["chunk_id"] == first_chunk_id
+    assert chunk_detail["heading_path"]
 
 
