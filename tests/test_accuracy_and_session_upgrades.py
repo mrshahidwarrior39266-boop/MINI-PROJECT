@@ -365,3 +365,53 @@ def test_relogin_recall_challenge_and_report_generation(server_url):
         headers={"Content-Type": "application/json"},
         method="POST",
     )).read()
+
+
+def test_white_box_mastery_execution_trace_and_temporal_decay(server_url):
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+    opener.open(f"{server_url}/").read()
+    opener.open(urllib.request.Request(
+        f"{server_url}/api/students/switch",
+        data=json.dumps({"student_id": "stu_qa_beginner", "name": "QA Beginner"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )).read()
+    opener.open(urllib.request.Request(
+        f"{server_url}/api/students/reset",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )).read()
+
+    # Submit executable Python code -> verify live execution_trace + white-box breakdown + temporal_forecast
+    res = json.loads(opener.open(urllib.request.Request(
+        f"{server_url}/api/evaluate",
+        data=json.dumps({
+            "concept_id": "py.variables",
+            "question_id": "q_var_01",
+            "student_answer": "x = 5\nx = x + 1",
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )).read().decode("utf-8"))
+    mb = res.get("mastery_breakdown")
+    assert mb is not None
+    assert mb["cold_start"] is True
+    assert mb["parameters"]["p_init"] == 0.15
+    assert "score_tier" in mb
+    et = res.get("execution_trace")
+    assert et is not None and et["ok"] is True and len(et["steps"]) >= 2
+    assert res["temporal_forecast"] is not None
+    assert res["temporal_forecast"]["decayed_7d"] <= res["updated_mastery"]
+
+    curr = json.loads(opener.open(f"{server_url}/api/curriculum").read().decode("utf-8"))
+    var_node = next(c for c in curr["concepts"] if c["id"] == "py.variables")
+    assert var_node["temporal_decay"] is not None
+    assert var_node["temporal_decay"]["decayed_mastery_14d"] <= var_node["temporal_decay"]["decayed_mastery_7d"]
+
+    opener.open(urllib.request.Request(
+        f"{server_url}/api/students/reset",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )).read()

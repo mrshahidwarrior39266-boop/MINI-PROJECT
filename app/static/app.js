@@ -449,8 +449,13 @@ const VIEW_TAB_ORDER = ['home', 'lessons', 'dag', 'plan', 'socratic', 'ram', 'ra
 
 function updateNavPillIndicator(viewId, immediate = false) {
   const pill = document.getElementById('nav-pill-indicator');
+  const nav = document.getElementById('top-nav-tabs');
   const activeTab = document.querySelector(`.nav-tab[data-nav-view="${viewId}"]`);
   if (!pill || !activeTab) return;
+
+  if (nav && typeof activeTab.scrollIntoView === 'function' && window.innerWidth < 768) {
+    activeTab.scrollIntoView({ behavior: immediate ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' });
+  }
 
   if (immediate) {
     const prevTransition = pill.style.transition;
@@ -468,6 +473,7 @@ function updateNavPillIndicator(viewId, immediate = false) {
 }
 
 function showView(viewId) {
+  toggleMobileChaptersDrawer(false);
   const prevViewId = state.activeView;
   state.activeView = viewId;
 
@@ -531,15 +537,18 @@ function showView(viewId) {
 }
 
 function showConceptLesson(conceptId) {
-  const sidebar = document.getElementById('curriculum-sidebar');
-  if (sidebar) sidebar.classList.remove('mobile-open');
+  toggleMobileChaptersDrawer(false);
   showView('lessons');
   loadLesson(conceptId);
 }
 
-function toggleMobileChaptersDrawer() {
+function toggleMobileChaptersDrawer(forceOpen) {
   const sidebar = document.getElementById('curriculum-sidebar');
-  if (sidebar) sidebar.classList.toggle('mobile-open');
+  const backdrop = document.getElementById('mobile-chapters-backdrop');
+  if (!sidebar) return;
+  const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !sidebar.classList.contains('mobile-open');
+  sidebar.classList.toggle('mobile-open', shouldOpen);
+  if (backdrop) backdrop.classList.toggle('hidden', !shouldOpen);
 }
 
 // ---------------------------------------------------------------------------
@@ -1361,6 +1370,77 @@ async function submitFollowupAnswer(qId) {
 // ---------------------------------------------------------------------------
 // 6. SOCRATIC EVALUATION SUBMISSION
 // ---------------------------------------------------------------------------
+function renderTelemetryAndTraceHtml(result) {
+  const mb = result.mastery_breakdown;
+  const tf = result.temporal_forecast;
+  const trace = result.execution_trace;
+
+  let traceHtml = '';
+  if (trace) {
+    const stepsHtml = (trace.steps || []).slice(0, 8).map((st, idx) => {
+      const vars = (st.variables || []).map(v => `${escapeHtml(v.name)}=${escapeHtml(v.value)}`).join(', ') || 'no locals yet';
+      const ln = st.lineno || st.line || st.line_no || (idx + 1);
+      const codeStr = st.code_line || st.code || (st.event === 'return' ? 'end of block' : '');
+      return `<div class="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-black/40 border border-codex-border text-[11px] font-mono">
+        <span class="text-cyan-400">Step ${idx + 1} (L${ln}): <code class="text-codex-text">${escapeHtml(codeStr)}</code></span>
+        <span class="text-emerald-300">[${vars}]</span>
+      </div>`;
+    }).join('');
+    traceHtml = `
+      <div class="p-3 rounded-lg bg-[#141418] border border-cyan-500/30 text-xs space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+          <span class="text-cyan-400 font-bold uppercase tracking-wider">Live Python Tutor Trace of Your Submitted Code</span>
+          <span class="${trace.ok ? 'text-emerald-400' : 'text-amber-400'}">${trace.ok ? `${(trace.steps || []).length} runtime frame(s)` : 'AST/Runtime Diagnostic'}</span>
+        </div>
+        ${trace.error ? `<div class="p-2 rounded bg-rose-950/30 border border-rose-500/30 font-mono text-[11px] text-rose-300">${escapeHtml(trace.error)}</div>` : ''}
+        ${stepsHtml ? `<div class="space-y-1">${stepsHtml}</div>` : ''}
+        ${trace.stdout ? `<div class="font-mono text-[10px] text-zinc-400">stdout: <code>${escapeHtml(trace.stdout)}</code></div>` : ''}
+      </div>
+    `;
+  }
+
+  let mathHtml = '';
+  if (mb) {
+    const decayedPct = tf && tf.decayed_7d !== undefined ? `${Math.round(tf.decayed_7d * 100)}%` : '—';
+    const stabStr = tf && tf.stability_days !== undefined ? `${Number(tf.stability_days).toFixed(1)}d` : '—';
+    const revStr = tf && tf.optimal_review_days !== undefined ? `${Number(tf.optimal_review_days).toFixed(1)}d` : '—';
+    mathHtml = `
+      <details class="p-3 rounded-lg bg-[#18181c] border border-codex-border text-xs">
+        <summary class="cursor-pointer font-mono text-[10px] text-cyan-400 font-semibold flex flex-wrap items-center justify-between gap-2">
+          <span>White-Box Math &amp; Temporal Retention Trace (${escapeHtml(mb.score_tier || 'Evaluated')} &middot; Zero-Log Parametric)</span>
+          <span class="text-codex-muted">BKT + EMA + Decay Details</span>
+        </summary>
+        <div class="mt-2.5 pt-2.5 border-t border-codex-border space-y-2 text-[11px] font-mono">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="p-2 rounded bg-codex-card border border-codex-border">
+              <div class="text-[9px] text-codex-muted uppercase">Prior M_prev</div>
+              <div class="text-codex-text font-semibold">${Math.round((mb.prior_mastery || 0) * 100)}%</div>
+            </div>
+            <div class="p-2 rounded bg-codex-card border border-codex-border">
+              <div class="text-[9px] text-codex-muted uppercase">BKT Next P(L)</div>
+              <div class="text-codex-text font-semibold">${Math.round((mb.bkt_next || 0) * 100)}%</div>
+            </div>
+            <div class="p-2 rounded bg-codex-card border border-codex-border">
+              <div class="text-[9px] text-codex-muted uppercase">EMA Blend</div>
+              <div class="text-codex-text font-semibold">${Math.round((mb.ema_next || 0) * 100)}%</div>
+            </div>
+            <div class="p-2 rounded bg-codex-card border border-codex-border">
+              <div class="text-[9px] text-codex-muted uppercase">New Mastery M_0</div>
+              <div class="text-emerald-400 font-semibold">${Math.round((mb.final_mastery || 0) * 100)}%</div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-codex-secondary">
+            <span>Formula: 0.35&middot;BKT + 0.65&middot;EMA &minus; ${Math.round((mb.misconception_penalty || 0) * 100)}% penalty &middot; Conf: ${Math.round((mb.confidence || 0) * 100)}%</span>
+            <span>Ebbinghaus Decay: S=${stabStr}, Review=${revStr}, +7d M_eff=${decayedPct}</span>
+          </div>
+        </div>
+      </details>
+    `;
+  }
+
+  return traceHtml + mathHtml;
+}
+
 async function submitLessonAnswer() {
   const input = document.getElementById('lesson-answer-input');
   const answer = input ? input.value.trim() : '';
@@ -1479,6 +1559,8 @@ async function submitLessonAnswer() {
               <pre class="font-mono text-emerald-200/90 text-xs overflow-x-auto whitespace-pre-wrap">${escapeHtml(canonicalText)}</pre>
             </div>
           ` : ''}
+
+          ${renderTelemetryAndTraceHtml(result)}
 
           <!-- Footer Metadata & Navigation Controls -->
           <div class="flex flex-col sm:flex-row items-center justify-between pt-2 border-t border-emerald-500/20 gap-2">
@@ -1665,6 +1747,8 @@ async function submitLessonAnswer() {
             </div>
           </div>
 
+          ${renderTelemetryAndTraceHtml(result)}
+
           <!-- Footer Metadata & Action Buttons -->
           <div class="flex flex-col sm:flex-row items-center justify-between pt-2 border-t border-amber-500/20 gap-2">
             <div class="flex flex-wrap items-center gap-3 text-[10px] font-mono text-zinc-400">
@@ -1709,25 +1793,58 @@ async function submitLessonAnswer() {
 // ---------------------------------------------------------------------------
 // 6. CURRICULUM DAG & TOPOLOGICAL FRONTIER VIEW (Milestone 4)
 // ---------------------------------------------------------------------------
+state.dagDecayDays = 0;
+
+function setDagDecayDays(days) {
+  state.dagDecayDays = Number(days) || 0;
+  document.querySelectorAll('.dag-decay-btn').forEach(btn => {
+    const isSel = Number(btn.dataset.decayBtn) === state.dagDecayDays;
+    btn.className = isSel
+      ? 'dag-decay-btn px-2 py-0.5 rounded-full bg-white text-black font-semibold cursor-pointer'
+      : 'dag-decay-btn px-2 py-0.5 rounded-full text-codex-secondary hover:text-white cursor-pointer';
+  });
+  renderDAGView();
+}
+
 function renderDAGView() {
   const container = document.getElementById('dag-nodes-container');
   if (!container) return;
 
+  const days = Number(state.dagDecayDays || 0);
+
   container.innerHTML = state.curriculum.map((c, idx) => {
     const isLocked = isConceptLocked(c.id);
+    const td = c.temporal_decay || null;
+    const rawMastery = Number(c.mastery || 0);
+    let effectiveMastery = rawMastery;
+    let stabilityDays = td ? Number(td.stability_days || 2.0) : 2.0;
+
+    if (days > 0 && rawMastery > 0) {
+      if (days === 7 && td && td.decayed_mastery_7d !== undefined) {
+        effectiveMastery = Number(td.decayed_mastery_7d);
+      } else if (days === 14 && td && td.decayed_mastery_14d !== undefined) {
+        effectiveMastery = Number(td.decayed_mastery_14d);
+      } else {
+        effectiveMastery = rawMastery * Math.exp(-days / Math.max(0.5, stabilityDays));
+      }
+    }
+
     let border = 'border-codex-border';
     let badge = 'text-zinc-500 bg-zinc-900 border-zinc-800';
     let statusLabel = 'Locked';
 
-    if (c.status === 'mastered' || c.mastery >= 0.70) {
+    if (effectiveMastery >= 0.70 || (days === 0 && (c.status === 'mastered' || rawMastery >= 0.70))) {
       border = 'border-emerald-500/40 bg-emerald-950/10';
       badge = 'text-emerald-400 bg-emerald-950/40 border-emerald-800/40';
       statusLabel = 'Mastered';
     } else if (!isLocked) {
-      if (c.mastery > 0) {
-        border = 'border-cyan-500/50 bg-cyan-950/10';
-        badge = 'text-cyan-400 bg-cyan-950/40 border-cyan-800/40 animate-pulse';
-        statusLabel = 'In Progress';
+      if (rawMastery > 0) {
+        const decayedBelow = days > 0 && rawMastery >= 0.70 && effectiveMastery < 0.70;
+        border = decayedBelow ? 'border-rose-500/50 bg-rose-950/10' : 'border-cyan-500/50 bg-cyan-950/10';
+        badge = decayedBelow
+          ? 'text-rose-400 bg-rose-950/40 border-rose-800/40 animate-pulse'
+          : 'text-cyan-400 bg-cyan-950/40 border-cyan-800/40 animate-pulse';
+        statusLabel = decayedBelow ? 'Review Due' : 'In Progress';
       } else {
         border = 'border-amber-500/50 bg-amber-950/10';
         badge = 'text-amber-400 bg-amber-950/40 border-amber-800/40 animate-pulse';
@@ -1735,6 +1852,8 @@ function renderDAGView() {
       }
     }
 
+    const rawPct = Math.round(rawMastery * 100);
+    const effPct = Math.round(effectiveMastery * 100);
     const prereqList = (c.prerequisites && c.prerequisites.length > 0)
       ? c.prerequisites.map(p => `<code class="text-zinc-400 text-[10px]">${p}</code>`).join(', ')
       : '<span class="text-zinc-600 text-[10px]">None (Root)</span>';
@@ -1752,11 +1871,12 @@ function renderDAGView() {
 
         <div class="space-y-2 pt-2 border-t border-codex-border text-[11px]">
           <div class="flex justify-between text-codex-muted font-mono text-[10px]">
-            <span>Requires: ${c.prerequisites ? c.prerequisites.length : 0}</span>
-            <span>Mastery: ${Math.round(c.mastery * 100)}%</span>
+            <span>${rawMastery > 0 ? `Stability: ${stabilityDays.toFixed(1)}d` : `Requires: ${c.prerequisites ? c.prerequisites.length : 0}`}</span>
+            <span>${days > 0 && rawMastery > 0 ? `M_0 ${rawPct}% -> M_eff ${effPct}%` : `Mastery: ${rawPct}%`}</span>
           </div>
-          <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-            <div class="h-full bg-cyan-400 progress-fill" style="width: ${Math.round(c.mastery * 100)}%;"></div>
+          <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden relative">
+            ${days > 0 && rawPct > effPct ? `<div class="absolute inset-y-0 left-0 bg-white/20" style="width: ${rawPct}%;"></div>` : ''}
+            <div class="h-full bg-cyan-400 progress-fill relative z-10" style="width: ${effPct}%;"></div>
           </div>
           <div class="text-[10px] text-codex-muted">
             <span>Prereqs: </span>${prereqList}

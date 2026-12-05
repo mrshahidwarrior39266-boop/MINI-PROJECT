@@ -3,6 +3,7 @@ ArchaLearn Codex Web Server:
 High-performance, threaded HTTP and REST API server connecting the Codex-inspired
 frontend to the complete Intelligent Tutoring System backend services across all 4 Milestones.
 """
+import ast
 import hashlib
 import json
 import mimetypes
@@ -514,6 +515,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             frontier = coordinator.get_frontier()
             topo_order = STATE.graph_service.topological_sort()
 
+            spaced_engine = SpacedRepetitionEngine()
             concepts_data = []
             for cid in topo_order:
                 concept = STATE.graph_service.concepts[cid]
@@ -529,6 +531,18 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 else:
                     status = "locked"
 
+                decay_info = None
+                if m_record and score > 0.0:
+                    stability_days = spaced_engine.calculate_stability(m_record)
+                    decay_info = {
+                        "stability_days": stability_days,
+                        "difficulty": spaced_engine.calculate_difficulty(m_record),
+                        "optimal_review_days": spaced_engine.optimal_review_interval(m_record),
+                        "decayed_mastery_today": round(spaced_engine.calculate_decayed_mastery(m_record), 4),
+                        "decayed_mastery_7d": round(spaced_engine.calculate_decayed_mastery(m_record, simulated_days_elapsed=7.0), 4),
+                        "decayed_mastery_14d": round(spaced_engine.calculate_decayed_mastery(m_record, simulated_days_elapsed=14.0), 4),
+                    }
+
                 concepts_data.append({
                     "id": cid,
                     "title": concept.title,
@@ -541,6 +555,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     "attempts_count": m_record.attempts_count if m_record else 0,
                     "success_count": m_record.success_count if m_record else 0,
                     "has_lesson": cid in LESSONS_CATALOG,
+                    "temporal_decay": decay_info,
                 })
 
             self._send_json({
@@ -1453,6 +1468,45 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 else 0
             )
 
+            # Optional AST-validated Python execution trace when student submits code
+            execution_trace = None
+            looks_like_code = any(tok in student_answer for tok in ("=", "def ", "for ", "while ", "if ", "print(", "return "))
+            if looks_like_code:
+                try:
+                    ast.parse(student_answer)
+                    traced = trace_python_execution(student_answer, max_steps=25)
+                    execution_trace = {
+                        "ok": bool(traced.get("ok")),
+                        "error": traced.get("error"),
+                        "stdout": traced.get("stdout", ""),
+                        "steps": traced.get("steps", [])[:12],
+                    }
+                except SyntaxError:
+                    # Only attach trace error if submission is multi-line code or explicitly uses statement keywords
+                    if "\n" in student_answer or student_answer.lstrip().startswith(("def ", "for ", "while ", "if ", "print(")):
+                        traced = trace_python_execution(student_answer, max_steps=12)
+                        execution_trace = {
+                            "ok": False,
+                            "error": traced.get("error"),
+                            "stdout": "",
+                            "steps": [],
+                        }
+
+            # Ebbinghaus / DSR temporal retention forecast for this concept
+            temporal_forecast = None
+            try:
+                spaced_engine = SpacedRepetitionEngine()
+                m_rec = coordinator.student_service.get_or_create_mastery(concept_id)
+                if m_rec.mastery > 0.0:
+                    temporal_forecast = {
+                        "stability_days": spaced_engine.calculate_stability(m_rec),
+                        "difficulty": spaced_engine.calculate_difficulty(m_rec),
+                        "optimal_review_days": spaced_engine.optimal_review_interval(m_rec),
+                        "decayed_7d": round(spaced_engine.calculate_decayed_mastery(m_rec, simulated_days_elapsed=7.0), 4),
+                    }
+            except Exception:
+                pass
+
             self._send_json({
                 "is_correct": is_correct,
                 "score": round(float(res.get("score", 0.0) or 0.0), 2),
@@ -1469,6 +1523,9 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "question_id": matched_q.id if matched_q else None,
                 "wrong_attempts": wrong_attempts,
                 "session_cursor": updated_cursor,
+                "mastery_breakdown": res.get("mastery_breakdown"),
+                "temporal_forecast": temporal_forecast,
+                "execution_trace": execution_trace,
                 "followup": {
                     "prompt": matched_q.followup.prompt,
                     "hint": matched_q.followup.hint,

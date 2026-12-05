@@ -877,18 +877,35 @@ html.theme-light button.bg-purple-500 {
   #curriculum-sidebar.mobile-open {
     display: flex;
     position: fixed;
-    top: 2.75rem;
+    top: 0;
     left: 0;
     bottom: 0;
-    width: 17rem;
-    z-index: 60;
+    width: 17.5rem;
+    z-index: 70;
     box-shadow: 8px 0 28px rgba(20, 10, 5, 0.45);
   }
 }
 
 @media (max-width: 640px) {
   .view-panel {
-    padding: 1rem !important;
+    padding: 0.85rem !important;
     padding-bottom: 5.5rem !important;
+  }
+  .video-theater .space-x-8 {
+    gap: 0.75rem !important;
+  }
+  .video-theater .space-x-8 > :not([hidden]) ~ :not([hidden]) {
+    margin-left: 0 !important;
+  }
+  .video-theater .text-lg {
+    font-size: 0.94rem !important;
+  }
+  .video-theater .px-6 {
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
+  }
+  .floating-cockpit {
+    padding-left: 0.75rem !important;
+    padding-right: 0.65rem !important;
   }
 }

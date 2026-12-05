@@ -196,7 +196,8 @@ class TutorCoordinator:
             "frontier_in_progress": updated_frontier.in_progress,
             "frontier_locked": updated_frontier.locked,
             "frontier_mastered": updated_frontier.mastered,
-            "next_recommended_goal": next_goal.model_dump()
+            "next_recommended_goal": next_goal.model_dump(),
+            "mastery_breakdown": self.student_service.last_mastery_breakdowns.get(concept_id),
         }
 
     def evaluate_student_response(
