@@ -939,6 +939,20 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
         # ---------------------------------------------------------------------
         # Static Web UI File Serving
         # ---------------------------------------------------------------------
+        if path in ("/landing", "/landing/", "/landing.html"):
+            landing_file = ROOT_DIR / "index.html"
+            if landing_file.exists():
+                self._send_file(landing_file)
+                return
+
+        for root_prefix in ("/libs/", "/assets/"):
+            if path.startswith(root_prefix):
+                root_sub = (ROOT_DIR / path.lstrip("/")).resolve()
+                allowed_base = (ROOT_DIR / root_prefix.strip("/")).resolve()
+                if allowed_base in root_sub.parents and root_sub.exists() and not root_sub.is_dir():
+                    self._send_file(root_sub)
+                    return
+
         if path in ("/", "", "/app", "/app/"):
             tok = self._read_session_cookie()
             new_tok = None

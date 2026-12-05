@@ -6,6 +6,9 @@
   <title>ARCHALEARN — Intelligent Tutoring System</title>
   <base href="/app/">
   <!-- Codex Tutor Architecture -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@600;700&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Caveat:wght@600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -13,18 +16,25 @@
       darkMode: 'class',
       theme: {
         extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'Consolas', 'monospace'],
+            display: ['"Bricolage Grotesque"', 'sans-serif'],
+            condensed: ['"Antonio"', 'sans-serif'],
+            script: ['"Caveat"', 'cursive']
+          },
           colors: {
             codex: {
-              base: '#141416',
-              sidebar: '#19191c',
-              card: '#1f1f23',
-              hover: '#26262b',
-              border: 'rgba(255, 255, 255, 0.08)',
-              borderFocus: 'rgba(255, 255, 255, 0.2)',
-              text: '#f4f4f6',
-              secondary: '#9e9ea7',
-              muted: '#60606a',
-              accent: '#38bdf8',
+              base: 'var(--bg-app)',
+              sidebar: 'var(--bg-sidebar)',
+              card: 'var(--bg-card)',
+              hover: 'var(--bg-card-hover)',
+              border: 'var(--border-subtle)',
+              borderFocus: 'var(--border-focus)',
+              text: 'var(--text-primary)',
+              secondary: 'var(--text-secondary)',
+              muted: 'var(--text-muted)',
+              accent: 'var(--accent-terracotta)',
             }
           }
         }
@@ -40,9 +50,9 @@
   <header class="h-11 bg-[#111113] border-b border-codex-border px-4 flex items-center justify-between text-xs text-codex-secondary font-mono z-50 shrink-0">
     <div class="flex items-center space-x-3 min-w-0 flex-1 mr-3">
       <!-- App Brand -->
-      <div class="flex items-center space-x-2 text-codex-text font-sans font-semibold text-xs cursor-pointer hover:text-white transition shrink-0" onclick="showView('home')">
-        <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#38bdf8]"></span>
-        <span class="tracking-wider text-white">ARCHALEARN</span>
+      <div class="flex items-center space-x-2 text-codex-text font-display font-extrabold text-sm cursor-pointer hover:text-white transition shrink-0" onclick="showView('home')">
+        <span class="w-2 h-2 rounded-full bg-[#c85d38] shadow-[0_0_8px_rgba(229,152,118,0.75)]"></span>
+        <span class="tracking-tight text-white">archalearn.</span>
       </div>
 
       <!-- Student-Friendly Navigation Tabs -->
