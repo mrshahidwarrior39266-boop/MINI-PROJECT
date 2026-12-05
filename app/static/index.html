@@ -56,7 +56,8 @@
       </div>
 
       <!-- Student-Friendly Navigation Tabs -->
-      <nav class="flex items-center space-x-1 pl-2 text-codex-secondary text-xs font-sans whitespace-nowrap overflow-x-auto no-scrollbar min-w-0">
+      <nav id="top-nav-tabs" class="relative flex items-center space-x-1 pl-2 text-codex-secondary text-xs font-sans whitespace-nowrap overflow-x-auto no-scrollbar min-w-0">
+        <span id="nav-pill-indicator" aria-hidden="true"></span>
         <button data-nav-view="home" class="nav-tab active hover:text-white cursor-pointer" onclick="showView('home')">Overview</button>
         <button data-nav-view="lessons" class="nav-tab hover:text-white cursor-pointer" onclick="showView('lessons')">Lessons</button>
         <button data-nav-view="dag" class="nav-tab hover:text-white cursor-pointer" onclick="showView('dag')">Skill Map</button>
@@ -70,10 +71,27 @@
 
     <!-- Theme Toggle + Clean Student Profile Pill -->
     <div class="flex items-center space-x-2 text-xs shrink-0 whitespace-nowrap">
-      <button id="theme-toggle-btn" onclick="toggleTheme()" title="Switch Light / Dark Theme" aria-label="Toggle color theme"
-        class="w-7 h-7 rounded-full bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white flex items-center justify-center transition cursor-pointer">
-        <svg id="theme-icon-moon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
-        <svg id="theme-icon-sun" class="w-3.5 h-3.5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
+      <button id="theme-toggle-btn" type="button" onclick="toggleTheme()" title="Switch to light mode" aria-label="Switch to light mode" aria-pressed="false"
+        class="theme-toggle w-8 h-8 rounded-[10px] bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-secondary hover:text-white flex items-center justify-center overflow-hidden cursor-pointer">
+        <svg class="theme-svg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <defs>
+            <mask id="archalearn-moon-mask">
+              <rect x="0" y="0" width="24" height="24" fill="#ffffff"></rect>
+              <circle class="moon-cut" cx="17" cy="7" r="6" fill="#000000"></circle>
+            </mask>
+          </defs>
+          <circle class="sun-core" cx="12" cy="12" r="5" fill="currentColor" mask="url(#archalearn-moon-mask)"></circle>
+          <g class="sun-rays" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="12" y1="2" x2="12" y2="4.2"></line>
+            <line x1="12" y1="19.8" x2="12" y2="22"></line>
+            <line x1="2" y1="12" x2="4.2" y2="12"></line>
+            <line x1="19.8" y1="12" x2="22" y2="12"></line>
+            <line x1="4.93" y1="4.93" x2="6.49" y2="6.49"></line>
+            <line x1="17.51" y1="17.51" x2="19.07" y2="19.07"></line>
+            <line x1="4.93" y1="19.07" x2="6.49" y2="17.51"></line>
+            <line x1="17.51" y1="6.49" x2="19.07" y2="4.93"></line>
+          </g>
+        </svg>
       </button>
       <button onclick="openStudentModal()" title="Switch Profile or Settings"
         class="flex items-center space-x-2 px-2.5 py-1 rounded-full bg-codex-card hover:bg-codex-hover border border-codex-border text-codex-text transition cursor-pointer">

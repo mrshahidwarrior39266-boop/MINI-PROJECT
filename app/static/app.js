@@ -90,6 +90,11 @@ async function copyTextWithFeedback(text, btnEl, defaultText) {
 document.addEventListener('DOMContentLoaded', () => {
   applySavedTheme();
   initNameGate();
+  updateNavPillIndicator(state.activeView || 'home', true);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => updateNavPillIndicator(state.activeView || 'home', true));
+  }
+  window.addEventListener('resize', () => updateNavPillIndicator(state.activeView || 'home', true));
 });
 
 function initNameGate() {
@@ -440,14 +445,43 @@ function isConceptLocked(conceptId) {
 // ---------------------------------------------------------------------------
 // 2. VIEW NAVIGATION & ROUTER
 // ---------------------------------------------------------------------------
+const VIEW_TAB_ORDER = ['home', 'lessons', 'dag', 'plan', 'socratic', 'ram', 'rag', 'audit'];
+
+function updateNavPillIndicator(viewId, immediate = false) {
+  const pill = document.getElementById('nav-pill-indicator');
+  const activeTab = document.querySelector(`.nav-tab[data-nav-view="${viewId}"]`);
+  if (!pill || !activeTab) return;
+
+  if (immediate) {
+    const prevTransition = pill.style.transition;
+    pill.style.transition = 'none';
+    pill.style.transform = `translateX(${activeTab.offsetLeft}px)`;
+    pill.style.width = `${activeTab.offsetWidth}px`;
+    pill.style.opacity = '1';
+    void pill.offsetWidth;
+    pill.style.transition = prevTransition || '';
+  } else {
+    pill.style.transform = `translateX(${activeTab.offsetLeft}px)`;
+    pill.style.width = `${activeTab.offsetWidth}px`;
+    pill.style.opacity = '1';
+  }
+}
+
 function showView(viewId) {
+  const prevViewId = state.activeView;
   state.activeView = viewId;
 
-  // Toggle view panels with smooth entrance animation
+  const prevIdx = VIEW_TAB_ORDER.indexOf(prevViewId);
+  const nextIdx = VIEW_TAB_ORDER.indexOf(viewId);
+  const enterClass = (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx)
+    ? (nextIdx > prevIdx ? 'view-enter-right' : 'view-enter-left')
+    : 'view-enter';
+
+  // Toggle view panels with directional focus entrance animation
   const panels = document.querySelectorAll('.view-panel');
   panels.forEach(p => {
     p.classList.add('hidden');
-    p.classList.remove('view-enter');
+    p.classList.remove('view-enter', 'view-enter-right', 'view-enter-left');
   });
 
   const activePanel = document.getElementById(`view-${viewId}`);
@@ -455,10 +489,10 @@ function showView(viewId) {
     activePanel.classList.remove('hidden');
     // Force reflow so switching views always replays the entrance transition
     void activePanel.offsetWidth;
-    activePanel.classList.add('view-enter');
+    activePanel.classList.add(enterClass);
   }
 
-  // Update top nav active tab underline pill
+  // Update top nav active tab underline and sliding spring pill
   document.querySelectorAll('.nav-tab[data-nav-view]').forEach(tab => {
     if (tab.dataset.navView === viewId) {
       tab.classList.add('active');
@@ -466,6 +500,7 @@ function showView(viewId) {
       tab.classList.remove('active');
     }
   });
+  updateNavPillIndicator(viewId, false);
 
   // Update left slim icon rail active state
   const railBtns = document.querySelectorAll('aside button[id^="nav-btn-"]');
@@ -1992,6 +2027,7 @@ function initSwapStage() {
 }
 
 function setSwapStep(step) {
+  const prevStep = state.swapStep;
   state.swapStep = step;
   const viewport = document.getElementById('swap-stage-viewport');
   const expl = document.getElementById('swap-explanation-text');
@@ -2009,6 +2045,7 @@ function setSwapStep(step) {
   });
 
   let a_val = 10, b_val = 20, temp_val = '-';
+  let arrowSvg = `<path d="M40 28 H140" stroke="rgba(233,200,182,0.2)" stroke-width="1.5" stroke-dasharray="4 4" fill="none"/>`;
   if (step === 0) {
     a_val = 10;
     b_val = 20;
@@ -2017,33 +2054,47 @@ function setSwapStep(step) {
   } else if (step === 1) {
     temp_val = 10;
     expl.innerText = "Step 1: temp = a  (Copy 64-bit reference of 'a' to holding box 'temp')";
+    arrowSvg = `<path class="mem-arrow-draw" d="M56 30 Q 170 4 282 28" stroke="#e59876" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M276 23 L284 29 L275 33" stroke="#e59876" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
   } else if (step === 2) {
     a_val = 20;
     temp_val = 10;
     expl.innerText = "Step 2: a = b     (Rebind label 'a' to point to heap object of 'b' at 0x7ffe18)";
+    arrowSvg = `<path class="mem-arrow-draw" d="M170 30 Q 114 6 58 28" stroke="#f2c078" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M64 23 L56 29 L65 33" stroke="#f2c078" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
   } else if (step === 3) {
     a_val = 20;
     b_val = 10;
     temp_val = 10;
     expl.innerText = "Step 3: b = temp  (Rebind 'b' to saved 'temp' -> Swap completed safely without data loss)";
+    arrowSvg = `<path class="mem-arrow-draw" d="M282 30 Q 226 6 172 28" stroke="#7ccfa4" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M178 23 L170 29 L179 33" stroke="#7ccfa4" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
 
+  const changed = prevStep !== undefined && prevStep !== step;
+  const aAnim = changed && step === 2 ? 'mem-cell-pulse' : '';
+  const bAnim = changed && step === 3 ? 'mem-cell-pulse' : '';
+  const tAnim = changed && step === 1 ? 'mem-cell-pulse' : '';
+  const aValAnim = changed && step === 2 ? 'mem-val-roll' : '';
+  const bValAnim = changed && step === 3 ? 'mem-val-roll' : '';
+  const tValAnim = changed && step === 1 ? 'mem-val-roll' : '';
+
   viewport.innerHTML = `
-    <div class="grid grid-cols-3 gap-6 w-full max-w-sm">
-      <div class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 2 ? 'border-amber-400/80 shadow-lg shadow-amber-950/30' : 'border-codex-border'}">
-        <span class="text-[10px] font-mono text-codex-muted">a (0x7ffe10)</span>
-        <div class="text-2xl font-mono text-codex-text mt-1">${a_val}</div>
-        <span class="text-[10px] text-zinc-500 font-mono mt-1">28 B</span>
-      </div>
-      <div class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 3 ? 'border-emerald-400/80 shadow-lg shadow-emerald-950/30' : 'border-codex-border'}">
-        <span class="text-[10px] font-mono text-codex-muted">b (0x7ffe18)</span>
-        <div class="text-2xl font-mono text-codex-text mt-1">${b_val}</div>
-        <span class="text-[10px] text-zinc-500 font-mono mt-1">28 B</span>
-      </div>
-      <div class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 1 ? 'border-cyan-400/80 shadow-lg shadow-cyan-950/30' : (step === 0 ? 'border-dashed border-zinc-800' : 'border-dashed border-zinc-700')}">
-        <span class="text-[10px] font-mono text-codex-muted">temp (0x7ffe20)</span>
-        <div class="text-2xl font-mono ${temp_val === 'Unallocated' ? 'text-zinc-600 text-sm' : 'text-cyan-300'} mt-1">${temp_val}</div>
-        <span class="text-[10px] text-zinc-500 font-mono mt-1">Buffer</span>
+    <div class="w-full max-w-sm flex flex-col items-center">
+      <svg class="w-full h-9 mb-1 overflow-visible" viewBox="0 0 338 36" aria-hidden="true">${arrowSvg}</svg>
+      <div class="grid grid-cols-3 gap-6 w-full">
+        <div id="swap-box-a" class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 2 ? 'border-amber-400/80 shadow-lg shadow-amber-950/30' : 'border-codex-border'} ${aAnim}">
+          <span class="text-[10px] font-mono text-codex-muted">a (0x7ffe10)</span>
+          <div class="text-2xl font-mono text-codex-text mt-1 ${aValAnim}">${a_val}</div>
+          <span class="text-[10px] text-zinc-500 font-mono mt-1">28 B</span>
+        </div>
+        <div id="swap-box-b" class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 3 ? 'border-emerald-400/80 shadow-lg shadow-emerald-950/30' : 'border-codex-border'} ${bAnim}">
+          <span class="text-[10px] font-mono text-codex-muted">b (0x7ffe18)</span>
+          <div class="text-2xl font-mono text-codex-text mt-1 ${bValAnim}">${b_val}</div>
+          <span class="text-[10px] text-zinc-500 font-mono mt-1">28 B</span>
+        </div>
+        <div id="swap-box-temp" class="flex flex-col items-center p-3 rounded-lg bg-[#18181c] border ${step === 1 ? 'border-cyan-400/80 shadow-lg shadow-cyan-950/30' : (step === 0 ? 'border-dashed border-zinc-800' : 'border-dashed border-zinc-700')} ${tAnim}">
+          <span class="text-[10px] font-mono text-codex-muted">temp (0x7ffe20)</span>
+          <div class="text-2xl font-mono ${temp_val === 'Unallocated' ? 'text-zinc-600 text-sm' : 'text-cyan-300'} mt-1 ${tValAnim}">${temp_val}</div>
+          <span class="text-[10px] text-zinc-500 font-mono mt-1">Buffer</span>
+        </div>
       </div>
     </div>
   `;
@@ -2910,32 +2961,64 @@ function togglePortfolioViewMode() {
 // ---------------------------------------------------------------------------
 // 12. DARK / LIGHT THEME TOGGLE & ANIMATION
 // ---------------------------------------------------------------------------
+function applyThemeClasses(isLight) {
+  document.documentElement.classList.toggle('theme-light', isLight);
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(isLight));
+    btn.setAttribute('aria-label', isLight ? 'Switch to dark mode' : 'Switch to light mode');
+    btn.setAttribute('title', isLight ? 'Switch to dark mode' : 'Switch to light mode');
+  }
+}
+
 function applySavedTheme() {
   const saved = localStorage.getItem('archalearn_theme') || 'dark';
-  const isLight = saved === 'light';
-  document.documentElement.classList.toggle('theme-light', isLight);
-  const moon = document.getElementById('theme-icon-moon');
-  const sun = document.getElementById('theme-icon-sun');
-  if (moon) moon.classList.toggle('hidden', isLight);
-  if (sun) sun.classList.toggle('hidden', !isLight);
+  applyThemeClasses(saved === 'light');
 }
 
 function toggleTheme() {
   const nextIsLight = !document.documentElement.classList.contains('theme-light');
-  document.documentElement.classList.toggle('theme-light', nextIsLight);
   localStorage.setItem('archalearn_theme', nextIsLight ? 'light' : 'dark');
 
-  const moon = document.getElementById('theme-icon-moon');
-  const sun = document.getElementById('theme-icon-sun');
-  if (moon) moon.classList.toggle('hidden', nextIsLight);
-  if (sun) sun.classList.toggle('hidden', !nextIsLight);
+  const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const btn = document.getElementById('theme-toggle-btn');
 
-  const activeIcon = nextIsLight ? sun : moon;
-  if (activeIcon) {
-    activeIcon.classList.remove('theme-icon-spin');
-    void activeIcon.offsetWidth;
-    activeIcon.classList.add('theme-icon-spin');
+  if (!prefersReduced && typeof document.startViewTransition === 'function' && btn) {
+    const rect = btn.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxRadius = Math.hypot(
+      Math.max(cx, window.innerWidth - cx),
+      Math.max(cy, window.innerHeight - cy)
+    );
+
+    const transition = document.startViewTransition(() => {
+      applyThemeClasses(nextIsLight);
+    });
+
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${cx}px ${cy}px)`,
+            `circle(${maxRadius}px at ${cx}px ${cy}px)`
+          ]
+        },
+        {
+          duration: 420,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          pseudoElement: '::view-transition-new(root)'
+        }
+      );
+    }).catch(() => {});
+  } else {
+    document.documentElement.classList.add('theme-anim');
+    applyThemeClasses(nextIsLight);
+    window.setTimeout(() => {
+      document.documentElement.classList.remove('theme-anim');
+    }, 350);
   }
+
   showToast(nextIsLight ? 'Switched to Light Theme' : 'Switched to Dark Theme', 'info');
 }
 
