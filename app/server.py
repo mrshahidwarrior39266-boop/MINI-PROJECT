@@ -105,7 +105,7 @@ class TutorServerState:
     """Thread-safe service registry with per-browser cookie session isolation."""
     def __init__(self):
         self._lock = threading.RLock()
-        self.repository = StudentRepository(DB_FILE)
+        self.repository = StudentRepository.from_env(DB_FILE)
         self.graph_service = ConceptGraphService(CONCEPTS_FILE)
         self.memory_visualizer = MemoryStateVisualizer()
         self.llm_client = get_default_llm_client()
@@ -629,6 +629,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     "target_goal": active_profile.target_goal,
                 },
                 "evaluator_mode": STATE.evaluator_mode,
+                "storage_backend": STATE.repository.backend,
                 "llm_available": STATE.llm_available,
                 "recommendation": {
                     "action_type": rec.action_type,
@@ -1303,7 +1304,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             try:
                 profile, canonical_user = STATE.login_student(username.strip().upper(), password)
                 snapshot = body.get("client_snapshot")
-                if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+                if os.environ.get("VERCEL") and STATE.repository.backend != "turso" and isinstance(snapshot, dict):
                     STATE.merge_client_snapshot(profile.student_id, snapshot)
             except PermissionError as exc:
                 self._send_error_json(401, str(exc))
@@ -1351,7 +1352,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             try:
                 profile, created = STATE.identify_student(normalized, session_token=tok)
                 snapshot = body.get("client_snapshot")
-                if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+                if os.environ.get("VERCEL") and STATE.repository.backend != "turso" and isinstance(snapshot, dict):
                     restored = STATE.merge_client_snapshot(profile.student_id, snapshot)
                     if restored > 0:
                         created = False
@@ -1373,7 +1374,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             active_profile, coordinator, _ = self._session_ctx()
             snapshot = body.get("client_snapshot")
             restored = 0
-            if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+            if os.environ.get("VERCEL") and STATE.repository.backend != "turso" and isinstance(snapshot, dict):
                 restored = STATE.merge_client_snapshot(active_profile.student_id, snapshot)
                 STATE._sync_coordinator_from_repo(active_profile, coordinator)
             frontier = coordinator.get_frontier()
@@ -1632,6 +1633,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 msg = f"Evaluator operating mode set to '{STATE.evaluator_mode}'."
             self._send_json({
                 "evaluator_mode": STATE.evaluator_mode,
+                "storage_backend": STATE.repository.backend,
                 "llm_available": STATE.llm_available,
                 "message": msg,
             })
