@@ -821,7 +821,7 @@
       <div class="space-y-1">
         <h2 id="name-gate-title" class="text-lg font-semibold text-white">Welcome to ArchaLearn</h2>
         <p class="text-xs text-codex-secondary leading-relaxed">
-          Sign in with your unique Username / USN and password so learners with the same name never collide.
+          Sign in with your VTU USN and password so learners with the same name never collide.
         </p>
       </div>
 
@@ -847,14 +847,15 @@
           class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
       </div>
 
-      <!-- Username / USN -->
+      <!-- VTU USN -->
       <div class="space-y-1.5">
         <label for="auth-username-input" class="block text-[11px] font-mono text-codex-secondary">
-          Username / USN <span class="text-codex-muted">(unique, e.g. 2AV23CS001)</span>
+          VTU USN <span class="text-codex-muted">(10 chars, e.g. 2AV23CS001)</span>
         </label>
-        <input id="auth-username-input" name="username" type="text" maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"
-          placeholder="e.g. 2AV23CS001 or shahid_01"
-          class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
+        <input id="auth-username-input" name="username" type="text" maxlength="10" autocomplete="username" autocapitalize="characters" spellcheck="false"
+          oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10)"
+          placeholder="e.g. 2AV23CS001"
+          class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm font-mono uppercase tracking-wider text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
       </div>
 
       <!-- Password -->

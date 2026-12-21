@@ -62,7 +62,7 @@ if os.environ.get("VERCEL") or not os.access(DATA_DIR, os.W_OK):
 else:
     DB_FILE = DATA_DIR / "tutor_records.db"
 SYNTHESIS_FILE = DATA_DIR / "synthesis_challenges.json"
-USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,40}$")
+USERNAME_PATTERN = re.compile(r"^[1-4][A-Z]{2}\d{2}[A-Z]{2}\d{3}$")
 _SESSION_SECRET = (
     os.environ.get("ARCHALEARN_SESSION_SECRET")
     or os.environ.get("VERCEL_PROJECT_ID")
@@ -325,7 +325,7 @@ class TutorServerState:
         with self._lock:
             existing = self.repository.get_auth_record_by_username(clean_user)
             if existing is not None:
-                raise FileExistsError("That Username / USN is already registered. Please switch to Sign In.")
+                raise FileExistsError("Username/USN already exists")
             profile = StudentProfile(
                 student_id=self._new_student_id(clean_user),
                 name=clean_name,
@@ -337,7 +337,7 @@ class TutorServerState:
             self.repository.register_profile_with_credentials(profile, clean_user, pw_hash)
             tok = session_token or sign_session_token(profile.student_id)
             self._activate_profile(profile, session_token=tok)
-            return profile, clean_user
+            return profile, clean_user.upper()
 
     def login_student(
         self, username: str, password: str, session_token: Optional[str] = None
@@ -353,14 +353,14 @@ class TutorServerState:
                 raise PermissionError("Invalid Username / USN or password.")
             tok = session_token or sign_session_token(profile.student_id)
             self._activate_profile(profile, session_token=tok)
-            return profile, canonical_user
+            return profile, canonical_user.upper()
 
     def serialize_student(self, profile: StudentProfile) -> Dict[str, Any]:
-        """Return safe public learner fields including username/USN (never password_hash)."""
+        """Return safe public learner fields including uppercase VTU USN (never password_hash)."""
         data = profile.model_dump()
         username = self.repository.get_username_for_student(profile.student_id)
         if username:
-            data["username"] = username
+            data["username"] = username.upper()
         return data
 
     def reset_current_student(self, session_token: Optional[str] = None) -> StudentProfile:
@@ -625,7 +625,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "active_student": {
                     "student_id": active_profile.student_id,
                     "name": active_profile.name,
-                    "username": STATE.repository.get_username_for_student(active_profile.student_id),
+                    "username": (STATE.repository.get_username_for_student(active_profile.student_id) or "").upper() or None,
                     "target_goal": active_profile.target_goal,
                 },
                 "evaluator_mode": STATE.evaluator_mode,
@@ -1258,13 +1258,16 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             if len(full_name) > 80:
                 self._send_error_json(400, "Full name is too long (max 80 characters).")
                 return
-            if not isinstance(username, str) or not USERNAME_PATTERN.match(username.strip()):
-                self._send_error_json(400, "Username / USN must be 3–40 characters using only letters, numbers, '_', '.', or '-'.")
+            if not isinstance(username, str) or not USERNAME_PATTERN.match(username.strip().upper()):
+                self._send_error_json(
+                    400,
+                    "Invalid VTU USN format. Enter 10 characters like 2AV23CS001 (region 1–4, 2-letter college code, 2-digit year, 2-letter branch, 3-digit roll number).",
+                )
                 return
             if not isinstance(password, str) or len(password) < 6 or len(password) > 128:
                 self._send_error_json(400, "Password must be at least 6 characters long.")
                 return
-            clean_user = username.strip().casefold()
+            clean_user = username.strip().upper()
             try:
                 profile, canonical_user = STATE.register_student(full_name, clean_user, password)
             except FileExistsError as exc:
@@ -1288,14 +1291,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/login":
             username = body.get("username")
             password = body.get("password")
-            if not isinstance(username, str) or not username.strip():
-                self._send_error_json(400, "Please enter your Username / USN.")
+            if not isinstance(username, str) or not USERNAME_PATTERN.match(username.strip().upper()):
+                self._send_error_json(
+                    400,
+                    "Invalid VTU USN format. Enter 10 characters like 2AV23CS001.",
+                )
                 return
             if not isinstance(password, str) or not password:
                 self._send_error_json(400, "Please enter your password.")
                 return
             try:
-                profile, canonical_user = STATE.login_student(username, password)
+                profile, canonical_user = STATE.login_student(username.strip().upper(), password)
                 snapshot = body.get("client_snapshot")
                 if os.environ.get("VERCEL") and isinstance(snapshot, dict):
                     STATE.merge_client_snapshot(profile.student_id, snapshot)

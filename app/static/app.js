@@ -252,8 +252,10 @@ async function submitAuthGate() {
   const button = document.getElementById('name-gate-submit');
 
   const fullName = fullNameEl ? fullNameEl.value.trim() : '';
-  const username = usernameEl ? usernameEl.value.trim() : '';
+  const username = usernameEl ? usernameEl.value.trim().toUpperCase() : '';
+  if (usernameEl) usernameEl.value = username;
   const password = passwordEl ? passwordEl.value : '';
+  const vtuUsnRegex = /^[1-4][A-Z]{2}\d{2}[A-Z]{2}\d{3}$/;
 
   const showError = (message, focusEl) => {
     if (error) {
@@ -268,11 +270,11 @@ async function submitAuthGate() {
     return;
   }
   if (!username) {
-    showError('Please enter your Username / USN.', usernameEl);
+    showError('Please enter your VTU USN (e.g. 2AV23CS001).', usernameEl);
     return;
   }
-  if (isReg && !/^[A-Za-z0-9_.-]{3,40}$/.test(username)) {
-    showError('Username / USN must be 3–40 characters (letters, numbers, _, ., -).', usernameEl);
+  if (!vtuUsnRegex.test(username)) {
+    showError('Invalid VTU USN format. Use 10 characters like 2AV23CS001.', usernameEl);
     return;
   }
   if (!password) {

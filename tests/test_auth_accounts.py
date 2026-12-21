@@ -82,7 +82,7 @@ def test_two_users_same_full_name_stay_isolated(auth_server_url):
     req_a, jar_a = _make_client()
     req_b, jar_b = _make_client()
 
-    # Register Shahid #1 and Shahid #2 with exact same Full Name, different USNs
+    # Register Shahid #1 and Shahid #2 with exact same Full Name, different VTU USNs
     st_a, res_a, _ = req_a(
         f"{auth_server_url}/api/auth/register",
         method="POST",
@@ -90,7 +90,7 @@ def test_two_users_same_full_name_stay_isolated(auth_server_url):
     )
     assert st_a == 200
     assert res_a["active_student"]["name"] == "Shahid Ahmed"
-    assert res_a["active_student"]["username"] == "2av23cs001"
+    assert res_a["active_student"]["username"] == "2AV23CS001"
     assert "password_hash" not in json.dumps(res_a)
     sid_a = res_a["active_student"]["student_id"]
 
@@ -101,11 +101,11 @@ def test_two_users_same_full_name_stay_isolated(auth_server_url):
     )
     assert st_b == 200
     assert res_b["active_student"]["name"] == "Shahid Ahmed"
-    assert res_b["active_student"]["username"] == "2av23cs002"
+    assert res_b["active_student"]["username"] == "2AV23CS002"
     sid_b = res_b["active_student"]["student_id"]
     assert sid_a != sid_b
 
-    # Duplicate USN (case-insensitive) fails with 409
+    # Duplicate USN (case-insensitive) fails with 409 and exact message
     with pytest.raises(urllib.error.HTTPError) as dup_exc:
         req_b(
             f"{auth_server_url}/api/auth/register",
@@ -113,6 +113,8 @@ def test_two_users_same_full_name_stay_isolated(auth_server_url):
             payload={"full_name": "Other Shahid", "username": "2av23cs001", "password": "passwordC3"},
         )
     assert dup_exc.value.code == 409
+    dup_body = json.loads(dup_exc.value.read().decode("utf-8"))
+    assert dup_body["message"] == "Username/USN already exists"
 
     # Give Shahid #1 85% on py.variables; Shahid #2 must stay at 0%
     STATE.repository.save_mastery(
@@ -140,6 +142,36 @@ def test_two_users_same_full_name_stay_isolated(auth_server_url):
     assert hijack_exc.value.code == 401
 
 
+def test_vtu_usn_format_enforced_on_register_and_login(auth_server_url):
+    req, _ = _make_client()
+    invalid_usns = [
+        "shahid_01",
+        "5AV23CS001",   # region must be 1-4
+        "0AV23CS001",   # region must be 1-4
+        "2AV23CS01",    # 9 chars
+        "2AV23CS0012",  # 11 chars
+        "2A123CS001",   # digit in college code
+        "2AV23C1001",   # digit in branch code
+        "1234567890",
+    ]
+    for bad in invalid_usns:
+        with pytest.raises(urllib.error.HTTPError) as reg_exc:
+            req(
+                f"{auth_server_url}/api/auth/register",
+                method="POST",
+                payload={"full_name": "Test Student", "username": bad, "password": "password123"},
+            )
+        assert reg_exc.value.code == 400, f"Expected 400 for register USN {bad}"
+
+        with pytest.raises(urllib.error.HTTPError) as log_exc:
+            req(
+                f"{auth_server_url}/api/auth/login",
+                method="POST",
+                payload={"username": bad, "password": "password123"},
+            )
+        assert log_exc.value.code == 400, f"Expected 400 for login USN {bad}"
+
+
 def test_login_validation_logout_and_certificate_name(auth_server_url):
     req, jar = _make_client()
 
@@ -148,16 +180,17 @@ def test_login_validation_logout_and_certificate_name(auth_server_url):
         req(
             f"{auth_server_url}/api/auth/register",
             method="POST",
-            payload={"full_name": "Priya Nair", "username": "priya_01", "password": "123"},
+            payload={"full_name": "Priya Nair", "username": "1RV23IS045", "password": "123"},
         )
     assert pw_exc.value.code == 400
 
-    # Valid registration
+    # Valid registration (lowercase input normalizes to uppercase VTU USN)
     _, reg, _ = req(
         f"{auth_server_url}/api/auth/register",
         method="POST",
-        payload={"full_name": "Priya Nair", "username": "priya_01", "password": "strongPassword!"},
+        payload={"full_name": "Priya Nair", "username": "1rv23is045", "password": "strongPassword!"},
     )
+    assert reg["active_student"]["username"] == "1RV23IS045"
     sid = reg["active_student"]["student_id"]
 
     # Logout clears session cookie
@@ -170,7 +203,7 @@ def test_login_validation_logout_and_certificate_name(auth_server_url):
         req(
             f"{auth_server_url}/api/auth/login",
             method="POST",
-            payload={"username": "priya_01", "password": "wrongPassword!"},
+            payload={"username": "1rv23is045", "password": "wrongPassword!"},
         )
     assert bad_exc.value.code == 401
 
@@ -178,10 +211,11 @@ def test_login_validation_logout_and_certificate_name(auth_server_url):
     _, login_res, _ = req(
         f"{auth_server_url}/api/auth/login",
         method="POST",
-        payload={"username": "PRIYA_01", "password": "strongPassword!"},
+        payload={"username": "1RV23IS045", "password": "strongPassword!"},
     )
     assert login_res["active_student"]["student_id"] == sid
     assert login_res["active_student"]["name"] == "Priya Nair"
+    assert login_res["active_student"]["username"] == "1RV23IS045"
 
     # Complete all 8 chapters -> certificate uses Full Name ("Priya Nair")
     for cid in STATE.graph_service.concepts:
