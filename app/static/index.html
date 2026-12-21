@@ -305,16 +305,18 @@
               You must complete the prerequisite concept with at least 70% mastery before this chapter unlocks.
             </p>
           </div>
-          <div class="w-full max-w-sm p-3 rounded-xl bg-codex-card border border-codex-border space-y-2 text-xs font-mono">
-            <div class="flex justify-between text-codex-muted">
-              <span>Prerequisite Progress</span>
-              <span id="locked-prereq-status" class="text-amber-400">0% / 70% Required</span>
-            </div>
-            <div class="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-              <div id="locked-prereq-bar" class="h-full bg-amber-400 rounded-full progress-fill" style="width: 0%;"></div>
+          <div id="locked-prereqs-list" class="w-full max-w-md space-y-2 text-xs font-mono">
+            <div class="p-3 rounded-xl bg-codex-card border border-codex-border space-y-2">
+              <div class="flex justify-between text-codex-muted">
+                <span>Prerequisite Progress</span>
+                <span id="locked-prereq-status" class="text-amber-400">0% / 70% Required</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                <div id="locked-prereq-bar" class="h-full bg-amber-400 rounded-full progress-fill" style="width: 0%;"></div>
+              </div>
             </div>
           </div>
-          <button onclick="jumpToActiveFrontier()" class="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition">
+          <button id="locked-prereq-cta" onclick="jumpToActiveFrontier()" class="px-4 py-2 rounded-lg bg-white text-black text-xs font-medium hover:bg-zinc-200 transition cursor-pointer">
             Go to Active Chapter &rarr;
           </button>
         </div>
@@ -755,6 +757,9 @@
             <p class="text-xs text-codex-secondary mt-0.5">Review past answers, verify integrity, or export your completion transcript.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openOfficialCertificate()" class="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
+              Official Certificate
+            </button>
             <button onclick="runTamperVerification()" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-mono transition cursor-pointer">
               Verify Certificate
             </button>
@@ -844,6 +849,9 @@
       
       <!-- Reset & Optional Advanced Engine Toggle -->
       <div class="pt-3 border-t border-codex-border space-y-2">
+        <button onclick="hideModal('studentModal'); openOfficialCertificate();" class="w-full py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
+          Generate Official Certificate
+        </button>
         <button onclick="resetStudentProgress()" class="w-full py-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 text-xs font-mono transition cursor-pointer">
           ↺ Reset My Progress to 0%
         </button>
@@ -891,6 +899,130 @@
             Copy DDL
           </button>
           <button onclick="hideModal('pgvectorModal')" class="px-3 py-1 rounded bg-[#2a2a30] text-xs text-codex-text hover:text-white cursor-pointer">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Official Certificate Modal -->
+  <div id="certificateModal" role="dialog" aria-modal="true" aria-labelledby="certificateModalTitle" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-[95] flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-codex-card border border-codex-border rounded-xl max-w-4xl w-full p-4 sm:p-5 space-y-4 max-h-[94vh] flex flex-col modal-pop">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-codex-border">
+        <div>
+          <span class="text-[10px] font-mono uppercase tracking-wider text-amber-400">Official Credential</span>
+          <h3 id="certificateModalTitle" class="text-sm font-semibold text-white">ArchaLearn Official Certificate</h3>
+        </div>
+        <button onclick="hideModal('certificateModal')" class="text-codex-muted hover:text-white text-xl leading-none cursor-pointer px-1">&times;</button>
+      </div>
+
+      <!-- Certificate Locked State (shown until all chapters are mastered) -->
+      <div id="certificate-locked-state" class="hidden flex-1 flex flex-col items-center justify-center text-center py-8 px-4 space-y-4">
+        <div class="w-14 h-14 rounded-2xl bg-[#18181c] border border-amber-500/30 flex items-center justify-center text-amber-400">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+        </div>
+        <div class="max-w-md space-y-1.5">
+          <h4 class="text-base font-semibold text-white">Complete All Chapters to Unlock Certificate</h4>
+          <p id="cert-locked-message" class="text-xs text-codex-secondary leading-relaxed">
+            Master all 8 chapters with at least 70% mastery to generate your Official Certificate of Completion.
+          </p>
+        </div>
+        <div class="w-full max-w-sm p-3.5 rounded-xl bg-[#18181c] border border-codex-border space-y-2 text-xs font-mono">
+          <div class="flex justify-between text-codex-muted">
+            <span>Course Completion</span>
+            <span id="cert-locked-progress-label" class="text-amber-400">0 / 8 Chapters</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+            <div id="cert-locked-progress-bar" class="h-full bg-amber-400 rounded-full progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+        <button type="button" onclick="hideModal('certificateModal'); jumpToActiveFrontier();" class="px-4 py-2 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition cursor-pointer">
+          Continue Learning &rarr;
+        </button>
+      </div>
+
+      <!-- Certificate Preview Container (always crisp ivory parchment + espresso + antique gold) -->
+      <div id="certificate-preview-wrapper" class="hidden overflow-y-auto overflow-x-auto flex-1 flex items-start justify-center py-1">
+        <div id="official-certificate-sheet" class="official-cert-sheet">
+          <div class="official-cert-outer">
+            <div class="official-cert-inner">
+              <div class="official-cert-corner tl"></div>
+              <div class="official-cert-corner tr"></div>
+              <div class="official-cert-corner bl"></div>
+              <div class="official-cert-corner br"></div>
+
+              <div>
+                <div class="official-cert-issuer" id="cert-issuer-name">ARCHALEARN ADAPTIVE PYTHON ACADEMY</div>
+                <div class="official-cert-tagline">Neuro-Symbolic Intelligent Tutoring System</div>
+                <div class="official-cert-title" id="cert-title-text">Certificate of Completion</div>
+                <div class="official-cert-subtitle" id="cert-subtitle-text">Mastery of Python Programming Fundamentals</div>
+                <div class="official-cert-divider"></div>
+                <div class="official-cert-lead">This is to certify that</div>
+                <div class="official-cert-recipient" id="cert-recipient-name">Student Name</div>
+                <p class="official-cert-statement" id="cert-statement-text">
+                  has successfully satisfied all prerequisite mastery gates and demonstrated verified conceptual and practical proficiency across the entire ArchaLearn Adaptive Python Curriculum.
+                </p>
+
+                <div class="official-cert-metrics">
+                  <div class="official-cert-metric">
+                    <div class="k">Units Mastered</div>
+                    <div class="v" id="cert-metric-mastered">8 / 8</div>
+                  </div>
+                  <div class="official-cert-metric">
+                    <div class="k">Overall Mastery</div>
+                    <div class="v" id="cert-metric-overall">0%</div>
+                  </div>
+                  <div class="official-cert-metric">
+                    <div class="k">Verified Checks</div>
+                    <div class="v" id="cert-metric-checks">0</div>
+                  </div>
+                  <div class="official-cert-metric">
+                    <div class="k">Date Issued</div>
+                    <div class="v" id="cert-metric-date">—</div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="official-cert-footer">
+                  <div class="official-cert-sig">
+                    <div class="sig-line">Curriculum Verification Engine</div>
+                    <div class="sig-role">AST Execution &amp; BKT Mastery Gate</div>
+                  </div>
+                  <div class="official-cert-seal">
+                    <span>VERIFIED</span>
+                    <strong>SHA-256</strong>
+                    <span>OFFICIAL</span>
+                  </div>
+                  <div class="official-cert-sig">
+                    <div class="sig-line">Academic Integrity Ledger</div>
+                    <div class="sig-role" id="cert-sig-hash">SHA-256 Seal</div>
+                  </div>
+                </div>
+                <div class="official-cert-meta">
+                  <span id="cert-meta-id">Certificate ID: —</span>
+                  <span>Mastery Gate: 70%</span>
+                  <span id="cert-meta-hash">Audit Fingerprint: —</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="certificate-actions-bar" class="hidden flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-codex-border">
+        <span class="text-[10px] font-mono text-codex-muted">
+          Issued to the registered learner name signed in via the Welcome Gate.
+        </span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="copyCertificateId(this)" class="px-3 py-1.5 rounded-lg bg-[#2a2a30] hover:bg-[#34343a] text-cyan-300 border border-codex-border text-xs font-mono transition cursor-pointer">
+            Copy Verification ID
+          </button>
+          <button type="button" onclick="downloadCertificatePng()" class="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
+            Download PNG
+          </button>
+          <button type="button" onclick="printOfficialCertificate()" class="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-semibold text-xs font-mono transition cursor-pointer">
+            Print / Save PDF
+          </button>
         </div>
       </div>
     </div>

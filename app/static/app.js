@@ -13,7 +13,10 @@ const state = {
   activeStudent: null,
   curriculum: [],
   frontier: { ready: [], in_progress: [], mastered: [], locked: [] },
+  masteryThreshold: 0.70,
   recommendation: null,
+  lastCertificateData: null,
+  _syncInFlight: false,
   evaluatorMode: 'rule_fallback',
   llmAvailable: false,
   lessons: {},
@@ -107,6 +110,90 @@ function initNameGate() {
   input.focus();
 }
 
+function snapshotStorageKey(name) {
+  const norm = String(name || state.activeStudent?.name || '').trim().toLowerCase();
+  if (!norm) return null;
+  return `archalearn_snapshot_${norm.replace(/[^a-z0-9]+/g, '_')}`;
+}
+
+function loadClientSnapshot(name) {
+  try {
+    const key = snapshotStorageKey(name);
+    if (!key) return null;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveClientSnapshot() {
+  try {
+    const key = snapshotStorageKey(state.activeStudent?.name);
+    if (!key || !Array.isArray(state.curriculum) || state.curriculum.length === 0) return;
+    const masteryMap = {};
+    let totalAttempts = 0;
+    for (const c of state.curriculum) {
+      const m = Number(c.mastery || 0);
+      const a = Number(c.attempts_count || 0);
+      if (m > 0 || a > 0) {
+        masteryMap[c.id] = {
+          mastery: m,
+          confidence: Number(c.confidence || (a > 0 ? Math.min(0.99, 1 - Math.exp(-0.45 * a)) : 0)),
+          attempts_count: a,
+          success_count: Number(c.success_count || 0),
+          active_misconceptions: Array.isArray(c.active_misconceptions) ? c.active_misconceptions : [],
+        };
+        totalAttempts += a;
+      }
+    }
+    if (totalAttempts === 0) return;
+    localStorage.setItem(key, JSON.stringify({
+      saved_at: Date.now(),
+      mastery_map: masteryMap,
+      cursor: state.sessionCursor || null,
+    }));
+  } catch (e) {
+    // Ignore storage quota errors
+  }
+}
+
+function clearClientSnapshot(name) {
+  try {
+    const key = snapshotStorageKey(name);
+    if (key) localStorage.removeItem(key);
+  } catch (e) {}
+}
+
+function applyImmediateEvalFrontier(result) {
+  if (result && result.frontier && typeof result.frontier === 'object') {
+    state.frontier = {
+      ready: Array.isArray(result.frontier.ready) ? result.frontier.ready : [],
+      in_progress: Array.isArray(result.frontier.in_progress) ? result.frontier.in_progress : [],
+      mastered: Array.isArray(result.frontier.mastered) ? result.frontier.mastered : [],
+      locked: Array.isArray(result.frontier.locked) ? result.frontier.locked : [],
+    };
+  }
+  if (result && result.mastery_map && typeof result.mastery_map === 'object' && Array.isArray(state.curriculum)) {
+    const thr = Number(state.masteryThreshold || 0.70);
+    state.curriculum.forEach(c => {
+      if (Object.prototype.hasOwnProperty.call(result.mastery_map, c.id)) {
+        const nextM = Number(result.mastery_map[c.id] || 0);
+        c.mastery = Math.round(nextM * 100) / 100;
+        c.attempts_count = Math.max(Number(c.attempts_count || 0), nextM > 0 ? 1 : 0);
+        if (nextM >= thr) c.status = 'mastered';
+        else if (nextM > 0) c.status = 'in_progress';
+      }
+      if (state.frontier) {
+        c.is_locked = Array.isArray(state.frontier.locked) && state.frontier.locked.includes(c.id);
+      }
+    });
+    saveClientSnapshot();
+  }
+}
+
 async function submitNameGate() {
   const input = document.getElementById('name-gate-input');
   const error = document.getElementById('name-gate-error');
@@ -132,10 +219,11 @@ async function submitNameGate() {
   }
 
   try {
+    const clientSnapshot = loadClientSnapshot(name);
     const res = await fetch('/api/students/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name })
+      body: JSON.stringify({ name, client_snapshot: clientSnapshot })
     });
     const data = await res.json();
     if (!res.ok || data.error) {
@@ -202,6 +290,9 @@ async function fetchSystemStatus() {
     const data = await res.json();
     state.activeStudent = data.active_student;
     state.frontier = data.frontier || { ready: [], in_progress: [], mastered: [], locked: [] };
+    if (typeof data.mastery_threshold === 'number' && data.mastery_threshold > 0) {
+      state.masteryThreshold = data.mastery_threshold;
+    }
     state.auditHash = data.ledger_audit?.fingerprint || 'unavailable';
     state.evaluatorMode = data.evaluator_mode || 'rule_fallback';
     state.llmAvailable = Boolean(data.llm_available);
@@ -320,6 +411,7 @@ async function resetStudentProgress() {
     });
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.message || 'Reset failed.');
+    clearClientSnapshot(state.activeStudent?.name);
     state.sessionCursor = { question_indexes: {}, consecutive_failures: {}, last_active_concept: null };
     hideModal('studentModal');
     await fetchSystemStatus();
@@ -360,6 +452,55 @@ async function fetchCurriculum() {
     const res = await fetch('/api/curriculum');
     const data = await res.json();
     state.curriculum = data.concepts || [];
+    if (typeof data.mastery_threshold === 'number' && data.mastery_threshold > 0) {
+      state.masteryThreshold = data.mastery_threshold;
+    }
+    if (data.frontier && typeof data.frontier === 'object') {
+      state.frontier = {
+        ready: Array.isArray(data.frontier.ready) ? data.frontier.ready : [],
+        in_progress: Array.isArray(data.frontier.in_progress) ? data.frontier.in_progress : [],
+        mastered: Array.isArray(data.frontier.mastered) ? data.frontier.mastered : [],
+        locked: Array.isArray(data.frontier.locked) ? data.frontier.locked : [],
+      };
+    }
+
+    // Rehydrate cold serverless instances if local snapshot has strictly newer progress
+    const serverAttempts = state.curriculum.reduce((sum, c) => sum + Number(c.attempts_count || 0), 0);
+    const localSnap = loadClientSnapshot(state.activeStudent?.name);
+    const localAttempts = localSnap && localSnap.mastery_map
+      ? Object.values(localSnap.mastery_map).reduce((sum, e) => sum + Number(e?.attempts_count || 0), 0)
+      : 0;
+    if (!state._syncInFlight && localAttempts > serverAttempts && state.activeStudent?.name) {
+      state._syncInFlight = true;
+      try {
+        const syncRes = await fetch('/api/students/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ client_snapshot: localSnap }),
+        });
+        const syncData = await syncRes.json();
+        if (syncRes.ok && syncData.restored > 0) {
+          state._syncInFlight = false;
+          await fetchSystemStatus();
+          return await fetchCurriculum();
+        }
+      } catch (e) {
+        // Ignore network error during background recovery
+      } finally {
+        state._syncInFlight = false;
+      }
+    }
+    saveClientSnapshot();
+
+    // Sync frontier bucket counters whenever curriculum refreshes
+    const fMastered = document.getElementById('frontier-count-mastered');
+    if (fMastered) fMastered.innerText = (state.frontier.mastered || []).length;
+    const fProgress = document.getElementById('frontier-count-progress');
+    if (fProgress) fProgress.innerText = (state.frontier.in_progress || []).length;
+    const fReady = document.getElementById('frontier-count-ready');
+    if (fReady) fReady.innerText = (state.frontier.ready || []).length;
+    const fLocked = document.getElementById('frontier-count-locked');
+    if (fLocked) fLocked.innerText = (state.frontier.locked || []).length;
 
     // Populate decay concept select dropdown if empty
     const decaySelect = document.getElementById('decay-concept-select');
@@ -423,23 +564,23 @@ async function fetchCurriculum() {
 }
 
 function isConceptLocked(conceptId) {
-  // Check frontier locked list
-  if (state.frontier && state.frontier.locked && state.frontier.locked.includes(conceptId)) {
-    return true;
-  }
-  // Also check if any prerequisite has mastery < 0.70
+  const threshold = Number(state.masteryThreshold || 0.70);
   const c = state.curriculum.find(item => item.id === conceptId);
-  if (!c) return false;
-  if (c.status === 'mastered') return false;
-  if (!c.prerequisites || c.prerequisites.length === 0) return false;
-
-  for (const prereqId of c.prerequisites) {
-    const prereq = state.curriculum.find(item => item.id === prereqId);
-    if (!prereq || prereq.mastery < 0.70) {
-      return true;
+  if (c) {
+    if (c.status === 'mastered' || Number(c.mastery || 0) >= threshold) return false;
+    if (!c.prerequisites || c.prerequisites.length === 0) return false;
+    for (const prereqId of c.prerequisites) {
+      const prereq = state.curriculum.find(item => item.id === prereqId);
+      const pMastery = prereq ? Number(prereq.mastery || 0) : 0;
+      const pMastered = prereq && prereq.status === 'mastered';
+      if (!pMastered && pMastery < threshold) {
+        return true;
+      }
     }
+    return false;
   }
-  return false;
+  // Fallback when curriculum list has not loaded yet
+  return Boolean(state.frontier && Array.isArray(state.frontier.locked) && state.frontier.locked.includes(conceptId));
 }
 
 // ---------------------------------------------------------------------------
@@ -603,18 +744,20 @@ async function loadLesson(conceptId) {
       statusPill.innerText = 'Locked Chapter';
     }
 
-    // Determine prerequisite information to explain the lock
-    const prereqId = concept.prerequisites && concept.prerequisites.length > 0 ? concept.prerequisites[0] : null;
-    let prereqTitle = 'Prerequisites';
-    let prereqMastery = 0.0;
-
-    if (prereqId) {
-      const pObj = state.curriculum.find(item => item.id === prereqId);
-      if (pObj) {
-        prereqTitle = pObj.title.split('(')[0];
-        prereqMastery = pObj.mastery || 0.0;
-      }
-    }
+    // Show ALL prerequisites and highlight the actual unmet one(s)
+    const threshold = Number(state.masteryThreshold || 0.70);
+    const reqPct = Math.round(threshold * 100);
+    const prereqIds = Array.isArray(concept.prerequisites) ? concept.prerequisites : [];
+    const prereqDetails = prereqIds.map(pid => {
+      const pIdx = state.curriculum.findIndex(item => item.id === pid);
+      const pObj = pIdx >= 0 ? state.curriculum[pIdx] : null;
+      const pTitle = pObj ? pObj.title.split('(')[0].trim() : pid;
+      const pMastery = pObj ? Number(pObj.mastery || 0) : 0;
+      const isMet = Boolean((pObj && pObj.status === 'mastered') || pMastery >= threshold);
+      return { id: pid, chapterNum: pIdx >= 0 ? pIdx + 1 : '?', title: pTitle, mastery: pMastery, isMet };
+    });
+    const unmetPrereqs = prereqDetails.filter(p => !p.isMet);
+    const firstUnmet = unmetPrereqs[0] || prereqDetails[0] || null;
 
     const lockedTitleEl = document.getElementById('locked-concept-title');
     if (lockedTitleEl) {
@@ -623,18 +766,45 @@ async function loadLesson(conceptId) {
 
     const lockedExplEl = document.getElementById('locked-prereq-explanation');
     if (lockedExplEl) {
-      lockedExplEl.innerHTML = `Cognitive pacing invariant enforced. You must complete prerequisite <strong class="text-white">${prereqTitle}</strong> with at least <strong class="text-amber-400">70% mastery</strong> before this chapter unlocks.`;
+      if (unmetPrereqs.length > 0) {
+        const namesHtml = unmetPrereqs.map(p => `<strong class="text-white">Chapter ${p.chapterNum}: ${escapeHtml(p.title)}</strong>`).join(' and ');
+        lockedExplEl.innerHTML = `Reach at least <strong class="text-amber-400">${reqPct}% mastery</strong> in ${namesHtml} to unlock this chapter.`;
+      } else {
+        lockedExplEl.innerHTML = `Reach at least <strong class="text-amber-400">${reqPct}% mastery</strong> in all prerequisites to unlock this chapter.`;
+      }
     }
 
-    const lockedStatusEl = document.getElementById('locked-prereq-status');
-    if (lockedStatusEl) {
-      lockedStatusEl.innerText = `${Math.round(prereqMastery * 100)}% / 70% Required (${prereqTitle})`;
+    const listEl = document.getElementById('locked-prereqs-list');
+    if (listEl && prereqDetails.length > 0) {
+      listEl.innerHTML = prereqDetails.map(p => {
+        const pct = Math.round(p.mastery * 100);
+        const barW = Math.min(100, Math.round((p.mastery / threshold) * 100));
+        const statusColor = p.isMet ? 'text-emerald-400' : 'text-amber-400';
+        const barColor = p.isMet ? 'bg-emerald-400' : 'bg-amber-400';
+        const label = p.isMet ? `${pct}% (Met)` : `${pct}% / ${reqPct}% Required`;
+        return `
+          <div class="p-3 rounded-xl bg-codex-card border ${p.isMet ? 'border-emerald-500/30' : 'border-amber-500/30'} space-y-2 text-left">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-codex-text font-sans font-medium">Ch. ${p.chapterNum}: ${escapeHtml(p.title)}</span>
+              <span class="${statusColor}">${label}</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+              <div class="h-full ${barColor} rounded-full progress-fill" style="width: ${barW}%;"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
 
-    const lockedBarEl = document.getElementById('locked-prereq-bar');
-    if (lockedBarEl) {
-      const pct = Math.min(100, Math.round((prereqMastery / 0.70) * 100));
-      lockedBarEl.style.width = `${pct}%`;
+    const ctaBtn = document.getElementById('locked-prereq-cta');
+    if (ctaBtn) {
+      if (firstUnmet && !isConceptLocked(firstUnmet.id)) {
+        ctaBtn.innerText = `Go to Chapter ${firstUnmet.chapterNum}: ${firstUnmet.title} \u2192`;
+        ctaBtn.onclick = () => showConceptLesson(firstUnmet.id);
+      } else {
+        ctaBtn.innerText = 'Go to Active Chapter \u2192';
+        ctaBtn.onclick = () => jumpToActiveFrontier();
+      }
     }
 
     return;
@@ -1355,8 +1525,13 @@ async function submitFollowupAnswer(qId) {
         `;
       }
     }
+    const prevMasteredCount = (state.frontier.mastered || []).length;
+    applyImmediateEvalFrontier(result);
     await fetchSystemStatus();
     await fetchCurriculum();
+    if ((state.frontier.mastered || []).length > prevMasteredCount) {
+      showToast('Chapter mastered! Next chapter is now unlocked.', 'success');
+    }
   } catch (err) {
     console.error('Error evaluating followup:', err);
   } finally {
@@ -1485,17 +1660,20 @@ async function submitLessonAnswer() {
       return;
     }
 
-    // Refresh state to update lock status & sidebar
+    // Refresh state to update lock status & sidebar immediately from POST response first
     const prevMasteredCount = (state.frontier.mastered || []).length;
+    const prevLockedCount = (state.frontier.locked || []).length;
+    applyImmediateEvalFrontier(result);
     await fetchSystemStatus();
     await fetchCurriculum();
 
     const activeConceptObj = state.curriculum.find(c => c.id === state.activeConcept);
-    const updatedMastery = activeConceptObj
-      ? (Number(activeConceptObj.mastery) || 0)
-      : (Number(result.updated_mastery) || 0);
+    const updatedMastery = Math.max(
+      activeConceptObj ? (Number(activeConceptObj.mastery) || 0) : 0,
+      Number(result.updated_mastery) || 0
+    );
 
-    if ((state.frontier.mastered || []).length > prevMasteredCount) {
+    if ((state.frontier.mastered || []).length > prevMasteredCount || (state.frontier.locked || []).length < prevLockedCount) {
       showToast('Chapter mastered! Next chapter is now unlocked.', 'success');
     }
 
@@ -1574,6 +1752,11 @@ async function submitLessonAnswer() {
                 Reattempt Question
               </button>
               ${hasNextQ ? `
+                ${isMastered ? `
+                  <button onclick="navNextChapter()" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-mono text-xs transition cursor-pointer">
+                    Next Chapter &rarr;
+                  </button>
+                ` : ''}
                 <button onclick="nextQuestion()" class="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs transition flex items-center space-x-1.5 shadow-lg shadow-emerald-950 cursor-pointer">
                   <span>Next Question (${currentQNumber + 1} of ${totalQ})</span>
                   <span>&rarr;</span>
@@ -2602,6 +2785,311 @@ async function exportAuditReport() {
 function copyTranscriptMarkdown() {
   const contentEl = document.getElementById('transcript-markdown-content');
   if (contentEl) copyTextWithFeedback(contentEl.innerText, null);
+}
+
+// ---------------------------------------------------------------------------
+// 10B. OFFICIAL CERTIFICATE GENERATOR (Modal Preview, PNG Canvas & Print PDF)
+// ---------------------------------------------------------------------------
+async function openOfficialCertificate() {
+  showModal('certificateModal');
+  const lockedEl = document.getElementById('certificate-locked-state');
+  const previewEl = document.getElementById('certificate-preview-wrapper');
+  const actionsEl = document.getElementById('certificate-actions-bar');
+  const setText = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el) el.innerText = txt;
+  };
+  if (lockedEl) lockedEl.classList.add('hidden');
+  if (previewEl) previewEl.classList.add('hidden');
+  if (actionsEl) actionsEl.classList.add('hidden');
+  state.lastCertificateData = null;
+
+  try {
+    const res = await fetch('/api/certificate');
+    const cert = await res.json();
+    if (res.status === 403 || cert.eligible === false || cert.is_full_completion === false) {
+      const mastered = Number(cert.mastered_count || 0);
+      const total = Number(cert.total_concepts || (state.curriculum || []).length || 8);
+      const pct = Math.min(100, Math.round((mastered / Math.max(1, total)) * 100));
+      setText('cert-locked-message', cert.message || `Complete all ${total} chapters with at least 70% mastery to unlock and generate your Official Certificate of Completion.`);
+      setText('cert-locked-progress-label', `${mastered} / ${total} Chapters`);
+      const bar = document.getElementById('cert-locked-progress-bar');
+      if (bar) bar.style.width = `${pct}%`;
+      if (lockedEl) lockedEl.classList.remove('hidden');
+      return;
+    }
+    if (!res.ok || cert.error) {
+      throw new Error(cert.message || 'Could not generate certificate.');
+    }
+    state.lastCertificateData = cert;
+    renderOfficialCertificateModal(cert);
+    if (previewEl) previewEl.classList.remove('hidden');
+    if (actionsEl) actionsEl.classList.remove('hidden');
+  } catch (err) {
+    showToast(err.message || 'Could not load certificate.', 'error');
+    setText('cert-locked-message', err.message || 'Certificate is currently unavailable.');
+    if (lockedEl) lockedEl.classList.remove('hidden');
+  }
+}
+
+function renderOfficialCertificateModal(cert) {
+  const setText = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el) el.innerText = txt;
+  };
+  setText('cert-issuer-name', String(cert.issuer_name || 'ArchaLearn Adaptive Python Academy').toUpperCase());
+  setText('cert-title-text', cert.certificate_title || 'Certificate of Completion');
+  setText('cert-subtitle-text', cert.certificate_subtitle || 'Mastery of Python Programming Fundamentals');
+  setText('cert-recipient-name', cert.recipient_name || state.activeStudent?.name || 'Student');
+  setText('cert-statement-text', cert.award_statement || '');
+  setText('cert-metric-mastered', `${cert.mastered_count || 0} / ${cert.total_concepts || 8}`);
+  setText('cert-metric-overall', `${cert.overall_mastery_pct || 0}%`);
+  setText('cert-metric-checks', String(cert.total_assessments || 0));
+  setText('cert-metric-date', cert.issued_date_display || '—');
+  setText('cert-sig-hash', `SHA-256 Seal • ${cert.verification_audit_hash || '—'}`);
+  setText('cert-meta-id', `Certificate ID: ${cert.certificate_id || '—'}`);
+  setText('cert-meta-hash', `Audit Fingerprint: ${cert.verification_audit_hash || '—'}`);
+}
+
+function copyCertificateId(btnEl) {
+  const id = state.lastCertificateData?.certificate_id || '';
+  if (!id) {
+    showToast('Open a certificate first.', 'warning');
+    return;
+  }
+  copyTextWithFeedback(id, btnEl, 'Copy Verification ID');
+}
+
+function printOfficialCertificate() {
+  const url = '/api/certificate?format=html';
+  const win = window.open(url, '_blank', 'noopener');
+  if (!win) {
+    showToast('Pop-up blocked. Please allow pop-ups to print your certificate.', 'warning');
+    return;
+  }
+  showToast('Opened official print view. Use Print / Save as PDF.', 'success');
+}
+
+function _wrapCanvasText(ctx, text, maxWidth) {
+  const words = String(text || '').split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function downloadCertificatePng() {
+  const cert = state.lastCertificateData;
+  if (!cert) {
+    showToast('Certificate data not loaded yet.', 'warning');
+    return;
+  }
+  const W = 1600;
+  const H = 1131;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // Ivory parchment background
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#fffdf9');
+  bg.addColorStop(1, '#f6efe0');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle top gold glow
+  const glow = ctx.createRadialGradient(W / 2, 140, 20, W / 2, 140, 620);
+  glow.addColorStop(0, 'rgba(176, 138, 79, 0.14)');
+  glow.addColorStop(1, 'rgba(176, 138, 79, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer espresso frame & inner gold frame
+  ctx.strokeStyle = '#2c1a11';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(42, 42, W - 84, H - 84);
+  ctx.strokeStyle = '#b08a4f';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(60, 60, W - 120, H - 120);
+
+  // Gold corner ornaments
+  const cs = 36;
+  const corners = [
+    [72, 72, 1, 1], [W - 72, 72, -1, 1],
+    [72, H - 72, 1, -1], [W - 72, H - 72, -1, -1],
+  ];
+  ctx.strokeStyle = '#b08a4f';
+  ctx.lineWidth = 4;
+  for (const [cx, cy, dx, dy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + dy * cs);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + dx * cs, cy);
+    ctx.stroke();
+  }
+
+  ctx.textAlign = 'center';
+
+  // Issuer header
+  ctx.fillStyle = '#8c6630';
+  ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+  ctx.fillText(String(cert.issuer_name || 'ARCHALEARN ADAPTIVE PYTHON ACADEMY').toUpperCase(), W / 2, 148);
+  ctx.fillStyle = '#6b4e3d';
+  ctx.font = '17px "Segoe UI", Arial, sans-serif';
+  ctx.fillText(String(cert.issuer_tagline || 'Neuro-Symbolic Intelligent Tutoring System'), W / 2, 180);
+
+  // Main Title
+  ctx.fillStyle = '#2c1a11';
+  ctx.font = 'bold 68px Georgia, "Times New Roman", serif';
+  ctx.fillText(String(cert.certificate_title || 'Certificate of Completion'), W / 2, 286);
+  ctx.fillStyle = '#8c6630';
+  ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
+  ctx.fillText(String(cert.certificate_subtitle || 'MASTERY OF PYTHON PROGRAMMING FUNDAMENTALS').toUpperCase(), W / 2, 326);
+
+  // Divider
+  const divGrad = ctx.createLinearGradient(W / 2 - 160, 0, W / 2 + 160, 0);
+  divGrad.addColorStop(0, 'rgba(176,138,79,0)');
+  divGrad.addColorStop(0.5, '#b08a4f');
+  divGrad.addColorStop(1, 'rgba(176,138,79,0)');
+  ctx.fillStyle = divGrad;
+  ctx.fillRect(W / 2 - 160, 356, 320, 3);
+
+  // Lead & Recipient Name
+  ctx.fillStyle = '#5c4030';
+  ctx.font = 'italic 26px Georgia, "Times New Roman", serif';
+  ctx.fillText('This is to certify that', W / 2, 412);
+
+  const recName = String(cert.recipient_name || 'Student');
+  ctx.fillStyle = '#1a0f09';
+  let nameFontSize = 66;
+  ctx.font = `bold ${nameFontSize}px Georgia, "Times New Roman", serif`;
+  while (ctx.measureText(recName).width > W - 300 && nameFontSize > 34) {
+    nameFontSize -= 2;
+    ctx.font = `bold ${nameFontSize}px Georgia, "Times New Roman", serif`;
+  }
+  ctx.fillText(recName, W / 2, 502);
+  const nameLineHalf = Math.max(260, Math.min(540, ctx.measureText(recName).width / 2 + 48));
+  ctx.strokeStyle = '#b08a4f';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - nameLineHalf, 522);
+  ctx.lineTo(W / 2 + nameLineHalf, 522);
+  ctx.stroke();
+
+  // Award statement wrapped
+  ctx.fillStyle = '#3f281c';
+  ctx.font = '25px Georgia, "Times New Roman", serif';
+  const stmtLines = _wrapCanvasText(ctx, cert.award_statement || '', 1140);
+  stmtLines.slice(0, 3).forEach((ln, idx) => {
+    ctx.fillText(ln, W / 2, 578 + idx * 36);
+  });
+
+  // Metric cards
+  const metrics = [
+    ['UNITS MASTERED', `${cert.mastered_count || 0} / ${cert.total_concepts || 8}`],
+    ['OVERALL MASTERY', `${cert.overall_mastery_pct || 0}%`],
+    ['VERIFIED CHECKS', String(cert.total_assessments || 0)],
+    ['DATE ISSUED', String(cert.issued_date_display || '—')],
+  ];
+  const cardW = 240;
+  const gap = 28;
+  const startX = W / 2 - ((cardW * 4 + gap * 3) / 2);
+  metrics.forEach(([k, v], i) => {
+    const x = startX + i * (cardW + gap);
+    ctx.fillStyle = 'rgba(176, 138, 79, 0.10)';
+    ctx.strokeStyle = 'rgba(176, 138, 79, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x, 730, cardW, 92);
+    ctx.strokeRect(x, 730, cardW, 92);
+    ctx.fillStyle = '#7a5836';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(k, x + cardW / 2, 764);
+    ctx.fillStyle = '#2c1a11';
+    ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(v, x + cardW / 2, 800);
+  });
+
+  // Seal & Signatures
+  const sigY = 958;
+  ctx.strokeStyle = '#2c1a11';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(190, sigY);
+  ctx.lineTo(540, sigY);
+  ctx.moveTo(W - 540, sigY);
+  ctx.lineTo(W - 190, sigY);
+  ctx.stroke();
+
+  ctx.fillStyle = '#2c1a11';
+  ctx.font = 'bold 19px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('Curriculum Verification Engine', 365, sigY + 28);
+  ctx.fillText('Academic Integrity Ledger', W - 365, sigY + 28);
+  ctx.fillStyle = '#6b4e3d';
+  ctx.font = '15px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('AST Execution & BKT Mastery Gate', 365, sigY + 52);
+  ctx.fillText(`SHA-256 Seal · ${cert.verification_audit_hash || '—'}`, W - 365, sigY + 52);
+
+  // Center Gold Seal
+  const sealX = W / 2;
+  const sealY = sigY - 8;
+  const sealGrad = ctx.createRadialGradient(sealX, sealY, 10, sealX, sealY, 64);
+  sealGrad.addColorStop(0, '#fcf6e8');
+  sealGrad.addColorStop(1, '#e6cf9e');
+  ctx.fillStyle = sealGrad;
+  ctx.beginPath();
+  ctx.arc(sealX, sealY, 64, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#8c6630';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(sealX, sealY, 54, 0, Math.PI * 2);
+  ctx.strokeStyle = '#b08a4f';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#462819';
+  ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('VERIFIED', sealX, sealY - 14);
+  ctx.font = 'bold 18px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('SHA-256', sealX, sealY + 7);
+  ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('OFFICIAL', sealX, sealY + 27);
+
+  // Bottom Meta Line
+  ctx.strokeStyle = 'rgba(176, 138, 79, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(110, 1034);
+  ctx.lineTo(W - 110, 1034);
+  ctx.stroke();
+  ctx.fillStyle = '#6b4e3d';
+  ctx.font = '15px "Courier New", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Certificate ID: ${cert.certificate_id || '—'}`, 110, 1060);
+  ctx.textAlign = 'center';
+  ctx.fillText(`Mastery Gate Threshold: ${cert.mastery_threshold_pct || 70}%`, W / 2, 1060);
+  ctx.textAlign = 'right';
+  ctx.fillText(`Audit Fingerprint: ${cert.verification_audit_hash || '—'}`, W - 110, 1060);
+
+  const slug = recName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'student';
+  const a = document.createElement('a');
+  a.download = `ArchaLearn_Certificate_${slug}.png`;
+  a.href = canvas.toDataURL('image/png');
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast(`Downloaded official certificate for ${recName}!`, 'success');
 }
 
 // ---------------------------------------------------------------------------

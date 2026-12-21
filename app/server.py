@@ -128,6 +128,17 @@ class TutorServerState:
                 mastery_threshold=0.70,
             )
 
+    def _sync_coordinator_from_repo(self, profile: StudentProfile, coord: TutorCoordinator) -> None:
+        """Ensure in-memory mastery map stays consistent with SQLite across requests."""
+        if self.repository is None:
+            return
+        try:
+            db_mastery = self.repository.load_mastery_map(profile.student_id)
+            if db_mastery or coord.student_service.mastery_map:
+                coord.student_service.mastery_map = db_mastery
+        except Exception:
+            pass
+
     def get_session_context(
         self, session_token: Optional[str] = None
     ) -> Tuple[StudentProfile, TutorCoordinator, Any]:
@@ -136,6 +147,7 @@ class TutorServerState:
             if session_token and session_token in self.session_profiles:
                 sid = self.session_profiles[session_token]
                 if sid == self.active_profile.student_id:
+                    self._sync_coordinator_from_repo(self.active_profile, self.coordinator)
                     return self.active_profile, self.coordinator, self.student_service
                 profile = self.repository.load_profile(sid)
                 if profile:
@@ -143,8 +155,76 @@ class TutorServerState:
                     if coord is None:
                         coord = self._build_coordinator_for(profile)
                         self._coordinators_by_student[sid] = coord
+                    else:
+                        self._sync_coordinator_from_repo(profile, coord)
                     return profile, coord, coord.student_service
+            self._sync_coordinator_from_repo(self.active_profile, self.coordinator)
             return self.active_profile, self.coordinator, self.student_service
+
+    def merge_client_snapshot(self, student_id: str, snapshot: Dict[str, Any]) -> int:
+        """
+        Monotonically restore missing learner mastery on stateless serverless cold starts.
+        Only writes a concept record when SQLite has strictly fewer attempts for it.
+        """
+        if not isinstance(snapshot, dict):
+            return 0
+        raw_mastery = snapshot.get("mastery_map")
+        restored = 0
+        with self._lock:
+            existing = self.repository.load_mastery_map(student_id)
+            if isinstance(raw_mastery, dict):
+                for cid, entry in raw_mastery.items():
+                    if cid not in self.graph_service.concepts or not isinstance(entry, dict):
+                        continue
+                    try:
+                        m_val = float(entry.get("mastery", 0.0))
+                        conf_val = float(entry.get("confidence", 0.0))
+                        attempts = int(entry.get("attempts_count", 0))
+                        successes = int(entry.get("success_count", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    m_val = max(0.0, min(1.0, m_val))
+                    conf_val = max(0.0, min(1.0, conf_val))
+                    attempts = max(0, min(10000, attempts))
+                    successes = max(0, min(attempts, successes))
+                    if attempts == 0 and m_val <= 0.0:
+                        continue
+                    cur = existing.get(cid)
+                    if cur is not None and (cur.attempts_count > attempts or (cur.attempts_count == attempts and cur.mastery >= m_val)):
+                        continue
+                    # Preserve non-empty attempts/mastery cleanly for cold-start recovery
+                    misc_raw = entry.get("active_misconceptions")
+                    misc_list = [str(x)[:80] for x in misc_raw[:10]] if isinstance(misc_raw, list) else []
+                    rec = ConceptMastery(
+                        concept_id=cid,
+                        mastery=round(m_val, 4),
+                        confidence=round(conf_val, 4),
+                        attempts_count=max(1, attempts) if m_val > 0.0 else attempts,
+                        success_count=successes,
+                        last_practiced=datetime.now(timezone.utc),
+                        active_misconceptions=misc_list,
+                    )
+                    self.repository.save_mastery(student_id, rec)
+                    restored += 1
+
+            raw_cursor = snapshot.get("cursor")
+            if isinstance(raw_cursor, dict):
+                cur_cursor = self.repository.load_session_cursor(student_id)
+                if not cur_cursor.get("last_active_concept") and not cur_cursor.get("question_indexes"):
+                    last_c = raw_cursor.get("last_active_concept")
+                    last_c = last_c if isinstance(last_c, str) and last_c in self.graph_service.concepts else None
+                    q_idx = raw_cursor.get("question_indexes") if isinstance(raw_cursor.get("question_indexes"), dict) else {}
+                    c_fail = raw_cursor.get("consecutive_failures") if isinstance(raw_cursor.get("consecutive_failures"), dict) else {}
+                    clean_q = {k: max(0, int(v)) for k, v in q_idx.items() if k in self.graph_service.concepts and isinstance(v, (int, float))}
+                    clean_f = {str(k)[:80]: max(0, int(v)) for k, v in c_fail.items() if isinstance(v, (int, float))}
+                    self.repository.save_session_cursor(student_id, clean_q, clean_f, last_c)
+
+            if restored > 0:
+                coord = self._coordinators_by_student.get(student_id)
+                profile = self.repository.load_profile(student_id)
+                if coord and profile:
+                    self._sync_coordinator_from_repo(profile, coord)
+        return restored
 
     def _activate_profile(
         self, profile: StudentProfile, session_token: Optional[str] = None
@@ -466,6 +546,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     "mastered": frontier.mastered,
                     "locked": frontier.locked,
                 },
+                "mastery_threshold": coordinator.mastery_threshold,
                 "ledger_audit": {
                     "mode": "live SHA-256 fingerprint",
                     "fingerprint": audit_hash,
@@ -560,6 +641,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
 
             self._send_json({
                 "total_concepts": len(concepts_data),
+                "mastery_threshold": coordinator.mastery_threshold,
                 "frontier_target": frontier.ready[0] if frontier.ready else (frontier.in_progress[0] if frontier.in_progress else None),
                 "frontier": {
                     "ready": frontier.ready,
@@ -754,6 +836,56 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     else "Ledger verification detected an inconsistent assessment record."
                 ),
             })
+            return
+
+        if path == "/api/certificate":
+            active_profile, coordinator, _ = self._session_ctx()
+            try:
+                cert_data = MasteryReporter.generate_certificate_data(coordinator)
+            except Exception as exc:
+                self._send_error_json(500, f"Could not generate certificate: {exc}")
+                return
+            fmt = (query.get("format", ["json"])[0] or "json").strip().lower()
+            if not cert_data.get("is_full_completion"):
+                if fmt == "html":
+                    locked_html = MasteryReporter.render_certificate_locked_html(cert_data).encode("utf-8")
+                    self.send_response(403)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(locked_html)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(locked_html)
+                    return
+                self._send_json({
+                    "error": True,
+                    "status": 403,
+                    "eligible": False,
+                    "is_full_completion": False,
+                    "recipient_name": cert_data["recipient_name"],
+                    "mastered_count": cert_data["mastered_count"],
+                    "total_concepts": cert_data["total_concepts"],
+                    "remaining_count": cert_data["remaining_count"],
+                    "overall_mastery_pct": cert_data["overall_mastery_pct"],
+                    "mastery_threshold_pct": cert_data["mastery_threshold_pct"],
+                    "message": (
+                        f"Complete all {cert_data['total_concepts']} chapters "
+                        f"({cert_data['mastered_count']}/{cert_data['total_concepts']} mastered) "
+                        "to unlock and generate your Official Certificate of Completion."
+                    ),
+                }, status=403)
+                return
+            if fmt == "html":
+                html_doc = MasteryReporter.render_certificate_html(cert_data).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html_doc)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(html_doc)
+                return
+            self._send_json(cert_data)
             return
 
         if path == "/api/audit-trail/report":
@@ -1030,8 +1162,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(400, "Field 'name' is too long (max 80 characters).")
                 return
             tok = self._read_session_cookie()
+            new_tok = None
+            if not tok:
+                new_tok = secrets.token_urlsafe(16)
+                tok = new_tok
             try:
                 profile, created = STATE.identify_student(normalized, session_token=tok)
+                snapshot = body.get("client_snapshot")
+                if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+                    restored = STATE.merge_client_snapshot(profile.student_id, snapshot)
+                    if restored > 0:
+                        created = False
             except Exception as exc:
                 self._send_error_json(500, f"Could not identify student: {exc}")
                 return
@@ -1040,6 +1181,31 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "created": created,
                 "active_student": profile.model_dump(),
                 "recall_challenge": None if created else STATE.get_today_recall_challenge(profile.student_id),
+            }, set_cookie_token=new_tok)
+            return
+
+        if path == "/api/students/sync":
+            active_profile, coordinator, _ = self._session_ctx()
+            snapshot = body.get("client_snapshot")
+            restored = 0
+            if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+                restored = STATE.merge_client_snapshot(active_profile.student_id, snapshot)
+                STATE._sync_coordinator_from_repo(active_profile, coordinator)
+            frontier = coordinator.get_frontier()
+            mastery_map = {
+                cid: round(m.mastery, 4)
+                for cid, m in coordinator.student_service.mastery_map.items()
+            }
+            self._send_json({
+                "success": True,
+                "restored": restored,
+                "frontier": {
+                    "ready": frontier.ready,
+                    "in_progress": frontier.in_progress,
+                    "mastered": frontier.mastered,
+                    "locked": frontier.locked,
+                },
+                "mastery_map": mastery_map,
             })
             return
 
@@ -1507,6 +1673,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+            updated_frontier = coordinator.get_frontier()
             self._send_json({
                 "is_correct": is_correct,
                 "score": round(float(res.get("score", 0.0) or 0.0), 2),
@@ -1518,7 +1685,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "misconception_detected": misc_list[0] if misc_list else None,
                 "cited_chunk_ids": res.get("cited_chunk_ids", []),
                 "updated_mastery": round(float(res.get("new_mastery", 0.0) or 0.0), 2),
-                "is_frontier_advanced": bool((res.get("new_mastery", 0.0) or 0.0) >= 0.70),
+                "is_frontier_advanced": bool((res.get("new_mastery", 0.0) or 0.0) >= coordinator.mastery_threshold),
+                "frontier": {
+                    "ready": updated_frontier.ready,
+                    "in_progress": updated_frontier.in_progress,
+                    "mastered": updated_frontier.mastered,
+                    "locked": updated_frontier.locked,
+                },
+                "mastery_map": {
+                    cid: round(m.mastery, 4)
+                    for cid, m in coordinator.student_service.mastery_map.items()
+                },
                 "audit_block_hash": audit_hash,
                 "question_id": matched_q.id if matched_q else None,
                 "wrong_attempts": wrong_attempts,
@@ -1578,6 +1755,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(500, "Follow-up evaluation failed unexpectedly. Please retry.")
                 return
 
+            updated_frontier = coordinator.get_frontier()
             self._send_json({
                 "is_correct": res.is_correct,
                 "score": round(float(res.score), 2),
@@ -1586,6 +1764,17 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "canonical_answer": res.canonical_answer,
                 "explanation": res.explanation,
                 "updated_mastery": round(float(eval_record.get("new_mastery", 0.0) or 0.0), 2),
+                "is_frontier_advanced": bool((eval_record.get("new_mastery", 0.0) or 0.0) >= coordinator.mastery_threshold),
+                "frontier": {
+                    "ready": updated_frontier.ready,
+                    "in_progress": updated_frontier.in_progress,
+                    "mastered": updated_frontier.mastered,
+                    "locked": updated_frontier.locked,
+                },
+                "mastery_map": {
+                    cid: round(m.mastery, 4)
+                    for cid, m in coordinator.student_service.mastery_map.items()
+                },
                 "audit_block_hash": audit_hash,
             })
             return
