@@ -77,6 +77,31 @@ def test_bkt_mastery_progression_and_misconception_guard():
     assert r_err.mastery < 0.25
 
 
+def test_mastery_does_not_collapse_to_zero_after_earlier_successes_and_recovers():
+    profile = StudentProfile(student_id="test_bkt_03", name="Beginner Q3 Tester")
+    state = StudentStateService(profile)
+
+    # Solve Q1 and Q2 first
+    r1, _ = state.record_assessment("py.variables", "Q1", "A1", 1.0)
+    r2, _ = state.record_assessment("py.variables", "Q2", "A2", 1.0)
+    assert r2.mastery >= 0.65
+
+    # Now fail Q3 5 times in a row with misconception penalties
+    for idx in range(5):
+        r_fail, _ = state.record_assessment(
+            "py.variables",
+            "Q3",
+            "x = y; y = x",
+            score=0.0,
+            detected_misconceptions=["swap_data_loss"],
+        )
+        assert r_fail.mastery >= 0.38, f"Mastery collapsed to {r_fail.mastery} on miss #{idx + 1}"
+
+    # Completing Q3 (or finishing scaffold steps) recovers mastery cleanly above 70%
+    r_recover, _ = state.record_assessment("py.variables", "Q3", "temp = x; x = y; y = temp", 1.0)
+    assert r_recover.mastery >= 0.70
+
+
 def test_dsr_difficulty_dampens_stability_and_computes_interval():
     sr = SpacedRepetitionEngine()
     easy = ConceptMastery(concept_id="c1", mastery=0.9, attempts_count=3, success_count=3)

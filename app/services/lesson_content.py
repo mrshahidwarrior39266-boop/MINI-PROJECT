@@ -371,54 +371,58 @@ LESSONS_CATALOG: Dict[str, Dict[str, Any]] = {
     },
     "py.functions": {
         "concept_id": "py.functions",
-        "title": "Functions, Call Stacks, and Scope Boundaries",
-        "tagline": "Stack frames, parameter passing by object reference, local vs global namespaces, and return values",
-        "difficulty": 3,
+        "title": "Functions, Inputs, Return Values & Call Stacks",
+        "tagline": "Reusable recipes: pass inputs in, do work inside, and hand an answer back out",
+        "difficulty": 2,
         "prerequisites": ["py.variables", "py.conditionals", "py.lists_sequences"],
         "theory": (
-            "Functions encapsulate reusable subroutines. When a function is called, the Python runtime allocates a new "
-            "Call Stack Frame containing local variable bindings, argument values, and an instruction return pointer. "
-            "Arguments in Python are passed by 'assignment' (call by object reference): the local parameter label is bound "
-            "to the caller's heap object. Local variables defined inside the function cannot be accessed from outer scopes (LEGB rule: "
-            "Local -> Enclosing -> Global -> Built-in). When the function encounters 'return expr', the evaluated object is yielded "
-            "back to the calling context, and the stack frame is popped off memory and deallocated."
+            "A function is simply a named mini-recipe you write once with 'def' and reuse anytime you call its name. "
+            "Inside the parentheses '(...)', you list inputs called parameters (like 'n' in 'def double(n):'). "
+            "When you call double(5), Python runs the recipe in its own private workspace (called a call stack frame), "
+            "so variables created inside the function stay private and are cleaned up when it finishes. "
+            "Important beginner rule: 'print(x)' ONLY shows text on screen for human eyes — your code gets nothing back (it leaves None). "
+            "'return x' hands the answer back to your program so you can save it in a variable like 'result = double(5)'."
         ),
         "code_example": (
-            "# Pure Function with Stack Frame\n"
-            "def calculate_tax(subtotal: float, rate: float = 0.08) -> float:\n"
-            "    # 'subtotal' and 'rate' are local to this frame\n"
-            "    tax_amount = subtotal * rate   # Local variable\n"
-            "    return round(tax_amount, 2)    # Returned to caller\n"
+            "# Write a simple reusable recipe once:\n"
+            "def double(number):\n"
+            "    answer = number * 2   # Private variable inside this function\n"
+            "    return answer         # Hands the value back to the caller!\n"
             "\n"
-            "# Invocation pushes stack frame, returns value, pops frame\n"
-            "order_total = 150.0\n"
-            "tax = calculate_tax(order_total)  # tax receives 12.0\n"
-            "# print(tax_amount)               # NameError! tax_amount only existed inside frame"
+            "# Call the function and save what it returns:\n"
+            "result = double(5)        # result stores 10\n"
+            "print(\"Saved result:\", result)\n"
+            "\n"
+            "# Compare with print() only (no return):\n"
+            "def show_only(number):\n"
+            "    print(number * 2)     # Flashes 10 on screen, returns NOTHING (None)\n"
+            "\n"
+            "saved = show_only(5)      # saved becomes None!"
         ),
         "analogy": {
-            "name": "Sealed Laboratory Room & Input/Output Mail Slots",
+            "name": "Vending Machine & Private Kitchen Note",
             "metaphor": (
-                "A function is a soundproof, sealed laboratory room with only two openings: an 'Input Mail Slot' (arguments) "
-                "and an 'Output Chute' (return value). When you invoke the function, the lab door locks, workers inside "
-                "use temporary whiteboards (local variables), compute the result, slide the answer out the Output Chute, "
-                "and erase all whiteboards before shutting down. People outside in the hallway cannot see through the walls."
+                "Think of a function like a smoothie machine: you drop fruit into the top slot (input parameter), "
+                "a blender inside uses private cups (local variables) nobody outside can touch, and the finished drink "
+                "comes out the pickup tray ('return'). A digital screen flashing 'Done!' ('print()') only shows text "
+                "to your eyes — you cannot pour screen text into a cup!"
             ),
-            "trap": "Believing printing a value ('print(x)') is the same as returning it ('return x'). Print only displays text on screen; return delivers data to the program."
+            "trap": "Believing 'print(x)' hands data back like 'return x'. Print only displays text on screen (leaving None); return gives a reusable value back to your code."
         },
         "misconceptions": [
             {
                 "name": "Print vs Return Confusion",
                 "mistake": "Using print() instead of return and wondering why result = func() has value None.",
-                "correction": "Functions without an explicit return statement implicitly return None. print() merely writes to stdout."
+                "correction": "print() only draws text on the screen. Add 'return answer' when you want to save or reuse the function's output."
             },
             {
-                "name": "Global Variable Mutation",
-                "mistake": "Attempting to reassign a global variable inside a function without the 'global' keyword.",
-                "correction": "Assigning to a variable inside a function makes it local to that frame, shadowing outer variables."
+                "name": "Private Function Variables",
+                "mistake": "Trying to use a variable created inside a function out in the main program.",
+                "correction": "Variables created inside a function live privately inside that call and disappear when it returns — use 'return' to pass values out."
             }
         ],
         "animation_id": "functions_call_stack",
-        "diagnostic_prompt": "Explain the difference between 'print(result)' and 'return result' inside a function, and describe what happens to local variables when the function returns.",
-        "rubric_keywords": ["print", "return", "stdout", "None", "stack", "pop", "deallocate", "scope", "local"]
+        "diagnostic_prompt": "What value gets stored when you call a function with return, and what is the difference between print() and return?",
+        "rubric_keywords": ["def", "parameter", "print", "return", "screen", "None", "caller", "value", "variable"]
     }
 }

@@ -60,6 +60,10 @@ class CurriculumQuestion(BaseModel):
         ge=1,
         description="Distinct rubric ideas required for full credit on this question"
     )
+    require_substantive: bool = Field(
+        default=True,
+        description="Require multi-word prose unless this question specifically tests a concise literal output"
+    )
     required_keyword_groups: List[List[str]] = Field(
         default_factory=list,
         description="Each inner list is one idea; at least one synonym from every idea must appear"

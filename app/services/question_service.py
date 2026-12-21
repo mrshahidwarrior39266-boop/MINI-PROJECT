@@ -468,7 +468,12 @@ class QuestionService:
 
         hits = _positive_hits(question, plain, compact)
         groups_ok = _required_groups_satisfied(question, plain, compact)
-        if groups_ok and _evidence_sufficient(hits, plain, question.min_keyword_hits):
+        evidence_ok = (
+            len(hits) >= question.min_keyword_hits
+            if not question.require_substantive
+            else _evidence_sufficient(hits, plain, question.min_keyword_hits)
+        )
+        if groups_ok and evidence_ok:
             return UniversalEvaluationResult(
                 is_correct=True,
                 score=1.0,

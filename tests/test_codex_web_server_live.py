@@ -452,3 +452,35 @@ def test_api_milestone2_and_3_qa_edge_cases(live_server):
     assert chunk_detail["heading_path"]
 
 
+def test_scaffold_recovery_and_beginner_lesson8_endpoints(live_server):
+    # Lesson 8 now exposes 3 beginner-friendly progressive questions with scaffold steps
+    status, fn_qs = _json_request(f"{live_server}/api/questions/py.functions")
+    assert status == 200
+    assert fn_qs["total_questions"] >= 3
+    assert fn_qs["questions"][0]["id"] == "q_fn_intro"
+    assert len(fn_qs["questions"][0]["scaffold_steps"]) >= 2
+
+    # Lesson 1 Q3 exposes 3 scaffold steps
+    status, var_qs = _json_request(f"{live_server}/api/questions/py.variables")
+    assert status == 200
+    q3 = var_qs["questions"][2]
+    assert q3["id"] == "q_var_03"
+    assert len(q3["scaffold_steps"]) == 3
+
+    # Walk through all 3 scaffold steps via /api/evaluate-scaffold
+    for step_num, ans, expect_done in [(1, "temp = x", False), (2, "x = y", False), (3, "y = temp", True)]:
+        st, body = _json_request(
+            f"{live_server}/api/evaluate-scaffold",
+            {
+                "concept_id": "py.variables",
+                "question_id": "q_var_03",
+                "step_number": step_num,
+                "student_answer": ans,
+            },
+        )
+        assert st == 200
+        assert body["is_correct"] is True
+        assert body["completed_all_steps"] is expect_done
+        assert "updated_mastery" in body
+
+

@@ -471,55 +471,55 @@ const CONCEPT_VIDEO_STORYBOARDS = {
   },
 
   "py.functions": {
-    title: "Animated Explainer: Sealed Laboratories & Call Stack Frames",
-    duration: "0:45",
+    title: "Animated Explainer: Reusable Code Recipes & Return Values",
+    duration: "0:40",
     scenes: [
       {
         id: 1,
-        title: "Scene 1: Sealed Soundproof Laboratory",
-        narration: "A function is a soundproof lab room with two openings: an Input Mail Slot (parameters) and an Output Chute (return value).",
+        title: "Scene 1: Inputs Go In, Returned Answer Comes Out",
+        narration: "Think of a function as a smoothie machine: drop an input in the top ('n = 5'), and 'return' hands the finished answer out ('10').",
         render: () => `
           <div class="flex items-center space-x-4 font-mono text-xs">
-            <div class="p-3 bg-[#18181c] border border-cyan-400 rounded-lg">Input: subtotal=150.0</div>
-            <span>&rarr; [ Lab Room ] &rarr;</span>
-            <div class="p-3 bg-[#18181c] border border-emerald-400 rounded-lg">Output: 12.0</div>
+            <div class="p-3 bg-[#18181c] border border-cyan-400 rounded-lg">Input: n = 5</div>
+            <span>&rarr; [ double(n) ] &rarr;</span>
+            <div class="p-3 bg-[#18181c] border border-emerald-400 rounded-lg">Returns: 10</div>
           </div>
         `
       },
       {
         id: 2,
-        title: "Scene 2: Pushing the Stack Frame",
-        narration: "When you call a function, Python pushes a new Stack Frame on memory. Local whiteboards are created that cannot be seen from outside.",
+        title: "Scene 2: Private Temporary Workspace",
+        narration: "Each call gets its own private workspace (stack frame) so temporary helper variables stay neat and never clash with outer code.",
         render: () => `
-          <div class="flex flex-col space-y-1.5 font-mono text-xs w-48">
+          <div class="flex flex-col space-y-1.5 font-mono text-xs w-52">
             <div class="p-2 bg-indigo-950 border border-indigo-400 rounded-md text-white text-[10px]">
-              STACK TOP: calculate_tax() Frame
+              DOUBLE() WORKSPACE: n=5, answer=10
             </div>
-            <div class="p-2 bg-[#18181c] border border-zinc-700 rounded-md text-zinc-500 text-[10px]">
-              Global Frame (Waiting)
+            <div class="p-2 bg-[#18181c] border border-zinc-700 rounded-md text-zinc-400 text-[10px]">
+              Main Program (Waiting for result)
             </div>
           </div>
         `
       },
       {
         id: 3,
-        title: "Scene 3: Return vs Print",
-        narration: "print() merely writes text to your screen; it gives nothing to your program. return delivers the real evaluated object to the caller and deallocates the frame.",
+        title: "Scene 3: return vs print()",
+        narration: "print() only flashes text on the screen for your eyes (returning None). Only 'return' gives a value back to save in a variable.",
         render: () => `
           <div class="p-3 bg-[#18181c] border border-zinc-700 rounded-xl font-mono text-xs text-center space-y-1">
-            <div class="text-rose-300">print(x) &rarr; returns None</div>
-            <div class="text-emerald-300">return x &rarr; delivers data to caller</div>
+            <div class="text-rose-300">print(x) &rarr; screen only (returns None)</div>
+            <div class="text-emerald-300">return x &rarr; hands answer back to your code</div>
           </div>
         `
       },
       {
         id: 4,
-        title: "Scene 4: Key Invariant",
-        narration: "Local variables dissolve when the stack frame pops off memory. Functions without 'return' return None implicitly.",
+        title: "Scene 4: Key Takeaway",
+        narration: "Variables inside a function clean up automatically when it returns — use 'return' whenever you want to keep an answer!",
         render: () => `
           <div class="p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-center">
-            <div class="text-xs font-mono text-emerald-400 font-bold">Scope Invariant</div>
-            <p class="text-xs text-zinc-200 mt-1">LEGB scope resolution: Local &rarr; Enclosing &rarr; Global &rarr; Built-in.</p>
+            <div class="text-xs font-mono text-emerald-400 font-bold">Beginner Golden Rule</div>
+            <p class="text-xs text-zinc-200 mt-1">To show humans text, use <code>print()</code>. To hand an answer back to your program, use <code>return</code>.</p>
           </div>
         `
       }
@@ -1049,6 +1049,64 @@ const QUESTION_VIDEO_STORYBOARDS = {
     ]
   },
 
+  "q_fn_intro": {
+    title: "Calling a Simple Function: def double(n) & return",
+    duration: "0:35",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Pass Input 4 Into Parameter n",
+        narration: "When you call double(4), Python drops the number 4 into the recipe's input box 'n'.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/40 font-mono text-xs text-center space-y-1">
+            <div class="text-cyan-300">def double(n): return n * 2</div>
+            <div class="text-zinc-300">double(<span class="text-amber-300 font-bold">4</span>) &rarr; n = <span class="text-amber-300 font-bold">4</span></div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Compute 4 * 2 and Hand Back 8",
+        narration: "Python calculates 4 * 2 = 8, and 'return' hands 8 back to store inside 'result'.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center space-y-1">
+            <div class="text-emerald-300">return 4 * 2 &rarr; 8</div>
+            <div class="text-cyan-300">result = <span class="text-emerald-300 font-bold">8</span></div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_fn_params": {
+    title: "Function Parameters: Passing Values Into Inputs",
+    duration: "0:35",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Input Parameter Box 'name'",
+        narration: "Calling greet('Sam') fills the 'name' box inside greet with the text 'Sam'.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/40 font-mono text-xs text-center space-y-1">
+            <div class="text-cyan-300">def greet(name): return 'Hello ' + name</div>
+            <div class="text-zinc-300">greet(<span class="text-amber-300 font-bold">'Sam'</span>) &rarr; name = 'Sam'</div>
+          </div>
+        `
+      },
+      {
+        id: 2,
+        title: "Scene 2: Return the Combined Greeting",
+        narration: "Python joins 'Hello ' + 'Sam' and returns 'Hello Sam' into msg.",
+        render: () => `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs text-center space-y-1">
+            <div class="text-emerald-300">'Hello ' + 'Sam' &rarr; 'Hello Sam'</div>
+            <div class="text-cyan-300">msg = <span class="text-emerald-300 font-bold">'Hello Sam'</span></div>
+          </div>
+        `
+      }
+    ]
+  },
+
   "q_fn_01": {
     title: "print() Screen Display vs return Value Handback",
     duration: "0:40",
@@ -1404,6 +1462,42 @@ const REMEDIAL_VIDEO_STORYBOARDS = {
         render: () => `
           <div class="p-3 bg-amber-950/30 border border-amber-500/50 rounded-xl font-mono text-xs text-center">
             Update loop variable inside body &rarr; condition eventually turns <span class="text-emerald-300">False</span>!
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_fn_intro": {
+    title: "Remedial Explainer: Tracing double(4) Step-by-Step",
+    duration: "0:35",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: Plug 4 Into n, Then Return n * 2",
+        narration: "Don't overthink 'def'! Just replace 'n' with 4, compute 4 * 2 = 8, and 'return' hands 8 back to result.",
+        render: () => `
+          <div class="grid grid-cols-2 gap-3 font-mono text-xs text-center">
+            <div class="p-3 bg-cyan-950/30 border border-cyan-500/40 rounded-lg">1. Plug in n = 4</div>
+            <div class="p-3 bg-emerald-950/30 border border-emerald-500/40 rounded-lg">2. return 4 * 2 &rarr; 8</div>
+          </div>
+        `
+      }
+    ]
+  },
+
+  "q_fn_params": {
+    title: "Remedial Explainer: How Parameters Replace Placeholders",
+    duration: "0:35",
+    scenes: [
+      {
+        id: 1,
+        title: "Scene 1: 'name' Holds the Value Passed In",
+        narration: "Inside greet('Sam'), 'name' becomes 'Sam' — not the word 'name'! So 'Hello ' + name returns 'Hello Sam'.",
+        render: () => `
+          <div class="grid grid-cols-2 gap-3 font-mono text-xs text-center">
+            <div class="p-3 bg-cyan-950/30 border border-cyan-500/40 rounded-lg">name = 'Sam'</div>
+            <div class="p-3 bg-emerald-950/30 border border-emerald-500/40 rounded-lg">return 'Hello Sam'</div>
           </div>
         `
       }

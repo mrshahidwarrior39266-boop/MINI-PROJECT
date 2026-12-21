@@ -981,29 +981,168 @@
     ]
   },
   {
+    "id": "q_fn_intro",
+    "concept_id": "py.functions",
+    "prompt": "Consider this beginner function:\ndef double(n):\n    return n * 2\n\nWhat number gets stored in result when you run: result = double(4)?",
+    "hint": "Put 4 into n, compute n * 2, and 'return' hands that answer back to result.",
+    "canonical_answer": "8 — calling double(4) sets n to 4, computes 4 * 2 = 8, and return gives 8 back to store in result.",
+    "explanation": "1. Calling double(4) sends 4 into parameter n.\n2. Inside double, n * 2 evaluates to 8.\n3. 'return 8' hands 8 back to result, so result holds 8.",
+    "require_substantive": false,
+    "rubric_keywords": [
+      "8",
+      "eight",
+      "result is 8",
+      "holds 8",
+      "stores 8",
+      "returns 8"
+    ],
+    "common_mistakes": [
+      {
+        "triggers": [
+          "result is 4",
+          "returns 4",
+          "stores 4",
+          "none",
+          "nothing"
+        ],
+        "diagnosis": "When you call double(4), Python passes 4 into n and calculates return 4 * 2, so result receives 8 (not 4 or None).",
+        "misconception_id": "print_vs_return_conflation"
+      }
+    ],
+    "followup": {
+      "prompt": "Awesome! Now what number will total hold after running: total = double(7)?",
+      "hint": "7 goes into n, so return n * 2 hands back 7 * 2.",
+      "canonical_answer": "total holds 14.",
+      "rubric_keywords": [
+        "14",
+        "fourteen"
+      ]
+    },
+    "scaffold_steps": [
+      {
+        "step_number": 1,
+        "prompt": "When Python runs double(4), what number is placed inside parameter n?",
+        "hint": "Look at the number inside the parentheses in double(4).",
+        "expected_answer": "4",
+        "rubric_keywords": [
+          "4",
+          "four"
+        ],
+        "explanation": "Calling double(4) sets n = 4."
+      },
+      {
+        "step_number": 2,
+        "prompt": "Now calculate n * 2 when n is 4. What number does 'return' hand back into result?",
+        "hint": "Multiply 4 by 2.",
+        "expected_answer": "8",
+        "rubric_keywords": [
+          "8",
+          "eight"
+        ],
+        "explanation": "4 * 2 = 8, so result receives 8!"
+      }
+    ]
+  },
+  {
+    "id": "q_fn_params",
+    "concept_id": "py.functions",
+    "prompt": "Look at this function:\ndef greet(name):\n    return 'Hello ' + name\n\nWhat text gets stored in msg after running: msg = greet('Sam')?",
+    "hint": "'Sam' goes into parameter 'name', then Python joins 'Hello ' + 'Sam' and returns it.",
+    "canonical_answer": "'Hello Sam' — 'Sam' becomes name inside greet, so 'Hello ' + 'Sam' returns 'Hello Sam'.",
+    "explanation": "1. greet('Sam') passes 'Sam' into the parameter name.\n2. 'Hello ' + name becomes 'Hello ' + 'Sam' = 'Hello Sam'.\n3. 'return' sends 'Hello Sam' back into msg.",
+    "require_substantive": false,
+    "rubric_keywords": [
+      "hello sam",
+      "'hello sam'",
+      "\"hello sam\""
+    ],
+    "common_mistakes": [
+      {
+        "triggers": [
+          "hello name",
+          "helloname",
+          "none",
+          "nothing"
+        ],
+        "diagnosis": "The parameter 'name' acts like a box holding whatever value you passed in ('Sam'), so 'Hello ' + name produces 'Hello Sam'!",
+        "misconception_id": "print_vs_return_conflation"
+      }
+    ],
+    "followup": {
+      "prompt": "If def add(a, b): return a + b, what number is stored in s after s = add(10, 5)?",
+      "hint": "a is 10 and b is 5, so return a + b hands back 10 + 5.",
+      "canonical_answer": "s stores 15.",
+      "rubric_keywords": [
+        "15",
+        "fifteen"
+      ]
+    },
+    "scaffold_steps": [
+      {
+        "step_number": 1,
+        "prompt": "When you call greet('Sam'), what name text is placed inside parameter name?",
+        "hint": "Read the string inside greet('Sam').",
+        "expected_answer": "Sam",
+        "rubric_keywords": [
+          "sam"
+        ],
+        "explanation": "name receives 'Sam'."
+      },
+      {
+        "step_number": 2,
+        "prompt": "Now combine 'Hello ' + 'Sam'. What final greeting text does return hand back to msg?",
+        "hint": "Put Hello and Sam together with a space between them.",
+        "expected_answer": "Hello Sam",
+        "rubric_keywords": [
+          "hello sam"
+        ],
+        "explanation": "'Hello ' + 'Sam' evaluates to 'Hello Sam'."
+      }
+    ]
+  },
+  {
     "id": "q_fn_01",
     "concept_id": "py.functions",
     "prompt": "What is the critical difference between using print() inside a function versus using the return statement?",
-    "hint": "Which one sends text to the human console, and which one passes a value back to the code that called the function?",
+    "hint": "Which one just shows text on the screen for humans, and which one hands a value back so your code can save or reuse it?",
     "canonical_answer": "print() displays text on the screen for humans to see and returns None. 'return' sends the computed value back to the caller so it can be stored in a variable or used in further calculations.",
-    "explanation": "Printing and returning serve entirely different purposes:\n- print() is a side-effect that shows output on the terminal. It gives nothing back to code.\n- return sends data back to the program. If a function lacks 'return', calling it evaluates to None.",
+    "explanation": "Printing and returning serve entirely different purposes:\n- print() only shows output on the screen. It gives nothing back to your code (the function ends with None).\n- return sends the answer back to your program so you can save it in a variable or use it in more math.",
     "rubric_keywords": [
       "return sends back",
       "return sends",
       "return passes",
+      "return gives",
+      "return gives back",
       "passes a value back",
       "passes value back",
       "gives back",
+      "gives it back",
+      "sends it back",
+      "hands it back",
+      "hands back",
       "caller",
       "screen",
       "side effect",
       "none",
       "store in variable",
+      "save it",
+      "store it",
+      "save the value",
       "use it later",
+      "use the result",
       "shows",
       "displays",
+      "shows output",
+      "shows on screen",
+      "just prints",
+      "only prints",
       "returns a value",
+      "returns the value",
+      "returns result",
+      "returns the result",
       "return value",
+      "value back",
+      "output back",
       "gives the value back",
       "sends the value back",
       "hand back",
@@ -1051,6 +1190,16 @@
           "doesn't"
         ],
         "explanation": "print() produces no return value (it returns None)."
+      },
+      {
+        "step_number": 2,
+        "prompt": "Which Python keyword inside a function hands a value back so you can save it in a variable? (print or return)",
+        "hint": "Think of the keyword that 'returns' the answer to your code.",
+        "expected_answer": "return",
+        "rubric_keywords": [
+          "return"
+        ],
+        "explanation": "The 'return' keyword sends the computed value back to whoever called the function."
       }
     ],
     "required_keyword_groups": [
@@ -1059,6 +1208,9 @@
         "screen",
         "displays",
         "shows",
+        "shows output",
+        "just prints",
+        "only prints",
         "side effect"
       ],
       [
@@ -1067,10 +1219,23 @@
         "passes a value back",
         "passes value back",
         "gives back",
+        "gives it back",
+        "sends it back",
+        "hands it back",
+        "hands back",
         "gives the value back",
         "sends the value back",
+        "returns a value",
+        "returns the value",
+        "returns result",
+        "returns the result",
+        "value back",
+        "output back",
         "caller",
         "use it later",
+        "use the result",
+        "save it",
+        "store it",
         "none",
         "store in variable",
         "gives a value back",

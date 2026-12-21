@@ -105,11 +105,19 @@ MAIN_CASES = [
     ("q_while_01", "break only", "wrong"),
     ("q_while_01", "you can't prevent it", "wrong"),
     # Functions
+    ("q_fn_intro", "8", "full"),
+    ("q_fn_intro", "result is 8", "full"),
+    ("q_fn_intro", "result is 4", "wrong"),
+    ("q_fn_params", "Hello Sam", "full"),
+    ("q_fn_params", "hello sam", "full"),
+    ("q_fn_params", "hello name", "wrong"),
     ("q_fn_01", "print() displays text on the screen for humans to see and returns None. 'return' sends the computed value back to the caller so it can be stored in a variable or used in further calculations.", "full"),
     ("q_fn_01", "print only shows text on screen, return sends the value back to the caller", "full"),
     ("q_fn_01", "print displays it but gives back None; return lets you store the value", "full"),
     ("q_fn_01", "return passes a value back so you can use it later, print just shows it", "full"),
     ("q_fn_01", "print shows text; return gives a value back", "full"),
+    ("q_fn_01", "print shows on screen and return gives it back so we can save it", "full"),
+    ("q_fn_01", "print only prints output, return hands back the result", "full"),
     ("q_fn_01", "return sends the value back to the caller", "partial"),
     ("q_fn_01", "print gives a value back", "wrong"),
     ("q_fn_01", "print display", "wrong"),
@@ -166,6 +174,10 @@ FOLLOWUP_CASES = [
     ("q_loops_01", "4 times", False),
     ("q_while_01", "count += 1", True),
     ("q_while_01", "print(count)", False),
+    ("q_fn_intro", "14", True),
+    ("q_fn_intro", "7", False),
+    ("q_fn_params", "15", True),
+    ("q_fn_params", "10", False),
     ("q_fn_01", "x will be None", True),
     ("q_fn_01", "x will be 5", False),
 ]
@@ -196,7 +208,10 @@ SCAFFOLD_CASES = [
     ("q_lists_01", 1, "0", True), ("q_lists_01", 1, "10", False),
     ("q_loops_01", 1, "no", True), ("q_loops_01", 1, "yes", False),
     ("q_while_01", 1, "no", True), ("q_while_01", 1, "yes", False),
+    ("q_fn_intro", 1, "4", True), ("q_fn_intro", 2, "8", True),
+    ("q_fn_params", 1, "Sam", True), ("q_fn_params", 2, "Hello Sam", True),
     ("q_fn_01", 1, "no", True), ("q_fn_01", 1, "yes", False),
+    ("q_fn_01", 2, "return", True), ("q_fn_01", 2, "print", False),
 ]
 
 

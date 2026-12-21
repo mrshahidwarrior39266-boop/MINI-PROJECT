@@ -83,13 +83,27 @@ class StudentStateService:
             posterior = num / max(1e-6, den)
             bkt_next = posterior + (1.0 - posterior) * (p_transit * 0.20)
 
-        alpha = 0.35
+        # Forgiving recovery EMA rate once learner has solved >= 3 checkpoints after earlier slips
+        is_recovery_win = (
+            is_correct
+            and not detected_misconceptions
+            and record.success_count >= 3
+            and prev_mastery < 0.65
+        )
+        alpha = 0.58 if is_recovery_win else 0.35
         ema_next = ((1.0 - alpha) * prev_mastery) + (alpha * score)
         blended_mastery = (0.35 * bkt_next) + (0.65 * ema_next)
 
         # Misconception penalty: cognitive bugs reduce mastery immediately
         misconception_penalty = len(detected_misconceptions) * 0.12
         updated_mastery = max(0.0, min(1.0, blended_mastery - misconception_penalty))
+
+        # Protect proven understanding: repeated wrong tries on a tricky question
+        # should soften downward rather than erasing prior solved questions down to 0%.
+        if not is_correct and record.success_count > 0:
+            proven_floor = min(0.45, 0.20 * record.success_count)
+            cushioned = max(updated_mastery, max(proven_floor, prev_mastery - 0.10))
+            updated_mastery = min(max(prev_mastery, proven_floor), cushioned)
 
         record.mastery = round(updated_mastery, 4)
 

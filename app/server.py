@@ -419,6 +419,31 @@ class TutorServerState:
                 "last_active_concept": last_concept,
             }
 
+    def advance_cursor_for_question(
+        self,
+        student_id: str,
+        concept_id: str,
+        question: Any,
+        is_correct: bool,
+    ) -> Dict[str, Any]:
+        """Persist question index progression and wrong-attempt counter for a graded question."""
+        q_idx_cur = 0
+        try:
+            qs_list = self.question_service.get_questions_for_concept(concept_id)
+            if question and question in qs_list:
+                q_idx_cur = qs_list.index(question)
+                if is_correct and q_idx_cur + 1 < len(qs_list):
+                    q_idx_cur = q_idx_cur + 1
+        except Exception:
+            pass
+        return self.update_session_cursor(
+            student_id=student_id,
+            concept_id=concept_id,
+            question_index=q_idx_cur,
+            question_id=question.id if question else None,
+            is_correct=is_correct,
+        )
+
     def get_today_recall_challenge(self, student_id: str) -> Optional[Dict[str, Any]]:
         """
         Return a recall question if the learner has already studied at least one
@@ -843,6 +868,15 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                             "hint": q.followup.hint,
                             "canonical_answer": q.followup.canonical_answer,
                         } if q.followup else None,
+                        "scaffold_steps": [
+                            {
+                                "step_number": s.step_number,
+                                "prompt": s.prompt,
+                                "hint": s.hint,
+                                "expected_answer": s.expected_answer,
+                            }
+                            for s in (q.scaffold_steps or [])
+                        ],
                     }
                     for q in qs
                 ]
@@ -1799,20 +1833,10 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
 
             # Persist exact resume position and wrong-attempt count in SQLite session_cursors
             active_profile, _, _ = self._session_ctx()
-            q_idx_cur = 0
-            try:
-                qs_list = STATE.question_service.get_questions_for_concept(concept_id)
-                if matched_q and matched_q in qs_list:
-                    q_idx_cur = qs_list.index(matched_q)
-                    if is_correct and q_idx_cur + 1 < len(qs_list):
-                        q_idx_cur = q_idx_cur + 1
-            except Exception:
-                pass
-            updated_cursor = STATE.update_session_cursor(
+            updated_cursor = STATE.advance_cursor_for_question(
                 student_id=active_profile.student_id,
                 concept_id=concept_id,
-                question_index=q_idx_cur,
-                question_id=matched_q.id if matched_q else None,
+                question=matched_q,
                 is_correct=is_correct,
             )
             wrong_attempts = (
@@ -1895,6 +1919,15 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     "hint": matched_q.followup.hint,
                     "canonical_answer": matched_q.followup.canonical_answer,
                 } if (matched_q and matched_q.followup) else None,
+                "scaffold_steps": [
+                    {
+                        "step_number": s.step_number,
+                        "prompt": s.prompt,
+                        "hint": s.hint,
+                        "expected_answer": s.expected_answer,
+                    }
+                    for s in (matched_q.scaffold_steps or [])
+                ] if matched_q else [],
             })
             return
 
@@ -1924,7 +1957,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(404, f"Question or followup for '{question_id}' not found.")
                 return
 
-            _, coordinator, _ = self._session_ctx()
+            active_profile, coordinator, _ = self._session_ctx()
             try:
                 res = STATE.question_service.evaluate_followup(q, student_answer)
                 score_to_award = 1.0 if res.is_correct else 0.0
@@ -1936,6 +1969,13 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     detected_misconceptions=res.detected_misconceptions,
                     feedback=res.feedback
                 )
+                if res.is_correct:
+                    STATE.advance_cursor_for_question(
+                        student_id=active_profile.student_id,
+                        concept_id=concept_id,
+                        question=q,
+                        is_correct=True,
+                    )
                 audit_hash = MasteryReporter.compute_audit_hash(coordinator)
             except Exception as exc:
                 sys.stderr.write(f"[evaluate-followup] {type(exc).__name__}: {exc}\n")
@@ -1962,6 +2002,100 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     cid: round(m.mastery, 4)
                     for cid, m in coordinator.student_service.mastery_map.items()
                 },
+                "audit_block_hash": audit_hash,
+            })
+            return
+
+        if path == "/api/evaluate-scaffold":
+            concept_id = body.get("concept_id")
+            question_id = body.get("question_id")
+            step_number = body.get("step_number")
+            student_answer = body.get("student_answer")
+
+            if not isinstance(concept_id, str) or not concept_id.strip():
+                self._send_error_json(400, "Field 'concept_id' must be a non-empty string.")
+                return
+            concept_id = concept_id.strip()
+            if not isinstance(question_id, str) or not question_id.strip():
+                self._send_error_json(400, "Field 'question_id' must be a non-empty string.")
+                return
+            question_id = question_id.strip()
+            if not isinstance(step_number, int) or step_number < 1:
+                self._send_error_json(400, "Field 'step_number' must be a positive integer.")
+                return
+            if not isinstance(student_answer, str) or not student_answer.strip():
+                self._send_error_json(400, "Field 'student_answer' must be a non-empty string.")
+                return
+            student_answer = student_answer.strip()
+
+            q = STATE.question_service.questions.get(question_id)
+            if not q or not q.scaffold_steps:
+                self._send_error_json(404, f"Question or scaffold steps for '{question_id}' not found.")
+                return
+
+            matched_step = next((s for s in q.scaffold_steps if s.step_number == step_number), None)
+            if not matched_step:
+                self._send_error_json(404, f"Scaffold step {step_number} for '{question_id}' not found.")
+                return
+
+            active_profile, coordinator, student_service = self._session_ctx()
+            try:
+                res = STATE.question_service.evaluate_scaffold_step(matched_step, student_answer)
+                total_steps = len(q.scaffold_steps)
+                final_step_num = max(s.step_number for s in q.scaffold_steps)
+                completed_all = bool(res.is_correct and step_number >= final_step_num)
+
+                eval_record = None
+                audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+                updated_cursor = None
+                if completed_all:
+                    eval_record = coordinator.process_student_eval(
+                        concept_id=concept_id,
+                        question=f"[Guided Scaffold: {question_id}] {q.prompt}",
+                        student_response=f"Completed {total_steps}-step scaffold (final step: {student_answer})",
+                        score=0.90,
+                        detected_misconceptions=[],
+                        feedback="Completed all guided scaffold steps cleanly!"
+                    )
+                    audit_hash = MasteryReporter.compute_audit_hash(coordinator)
+                    updated_cursor = STATE.advance_cursor_for_question(
+                        student_id=active_profile.student_id,
+                        concept_id=concept_id,
+                        question=q,
+                        is_correct=True,
+                    )
+                else:
+                    m_rec = student_service.get_or_create_mastery(concept_id)
+                    eval_record = {"new_mastery": m_rec.mastery}
+            except Exception as exc:
+                sys.stderr.write(f"[evaluate-scaffold] {type(exc).__name__}: {exc}\n")
+                self._send_error_json(500, "Scaffold evaluation failed unexpectedly. Please retry.")
+                return
+
+            updated_frontier = coordinator.get_frontier()
+            new_mastery = float(eval_record.get("new_mastery", 0.0) or 0.0)
+            self._send_json({
+                "is_correct": res.is_correct,
+                "step_number": step_number,
+                "total_steps": total_steps,
+                "completed_all_steps": completed_all,
+                "feedback": res.feedback,
+                "explanation": res.explanation,
+                "hint": matched_step.hint,
+                "canonical_answer": res.canonical_answer,
+                "updated_mastery": round(new_mastery, 2),
+                "is_frontier_advanced": bool(new_mastery >= coordinator.mastery_threshold),
+                "frontier": {
+                    "ready": updated_frontier.ready,
+                    "in_progress": updated_frontier.in_progress,
+                    "mastered": updated_frontier.mastered,
+                    "locked": updated_frontier.locked,
+                },
+                "mastery_map": {
+                    cid: round(m.mastery, 4)
+                    for cid, m in coordinator.student_service.mastery_map.items()
+                },
+                "session_cursor": updated_cursor,
                 "audit_block_hash": audit_hash,
             })
             return

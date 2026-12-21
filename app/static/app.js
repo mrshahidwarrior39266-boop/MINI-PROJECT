@@ -1042,6 +1042,18 @@ function displayCurrentQuestion() {
     hintBtn.innerText = priorFailures >= 2 ? 'Hide Hint' : 'Need a Hint?';
   }
 
+  // Step-by-step Guided Builder when resuming on a question with 2+ misses
+  const resumeScaffoldBox = document.getElementById('question-scaffold-resume-box');
+  if (resumeScaffoldBox) {
+    if (priorFailures >= 2 && Array.isArray(q.scaffold_steps) && q.scaffold_steps.length > 0) {
+      resumeScaffoldBox.classList.remove('hidden');
+      renderInteractiveScaffoldBuilder(q, 'question-scaffold-resume-box', 0, true);
+    } else {
+      resumeScaffoldBox.classList.add('hidden');
+      resumeScaffoldBox.innerHTML = '';
+    }
+  }
+
   // Input Field
   const inputEl = document.getElementById('lesson-answer-input');
   if (inputEl) {
@@ -1444,6 +1456,38 @@ const MEMORY_STEPS_CATALOG = {
       ]
     }
   ],
+  "q_fn_intro": [
+    {
+      step: 1,
+      title: "Step 1: Pass Input 4 into Parameter n",
+      code: "double(4)  ->  n = 4",
+      desc: "Python puts the argument 4 into the function's input variable n.",
+      boxes: [{ label: "Parameter n", addr: "local", val: "4", type: "int", border: "border-cyan-400 text-cyan-300 glow-box-cyan" }]
+    },
+    {
+      step: 2,
+      title: "Step 2: Multiply & Return Answer",
+      code: "return 4 * 2  ->  result = 8",
+      desc: "n * 2 equals 8, and return hands 8 back to store inside result.",
+      boxes: [{ label: "result", addr: "caller", val: "8", type: "int", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }]
+    }
+  ],
+  "q_fn_params": [
+    {
+      step: 1,
+      title: "Step 1: Pass 'Sam' into Parameter name",
+      code: "greet('Sam')  ->  name = 'Sam'",
+      desc: "The argument 'Sam' replaces the parameter name inside the function.",
+      boxes: [{ label: "Parameter name", addr: "local", val: "'Sam'", type: "str", border: "border-cyan-400 text-cyan-300 glow-box-cyan" }]
+    },
+    {
+      step: 2,
+      title: "Step 2: Join Text & Return into msg",
+      code: "return 'Hello ' + 'Sam'  ->  'Hello Sam'",
+      desc: "Python glues 'Hello ' and 'Sam' and returns 'Hello Sam' to store in msg.",
+      boxes: [{ label: "msg", addr: "caller", val: "'Hello Sam'", type: "str", border: "border-emerald-400 text-emerald-300 glow-box-emerald" }]
+    }
+  ],
   "q_fn_01": [
     {
       step: 1,
@@ -1585,13 +1629,31 @@ async function submitFollowupAnswer(qId) {
     if (resultCard) {
       resultCard.classList.remove('hidden');
       if (result.is_correct) {
-        resultCard.className = 'p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/50 text-xs space-y-1 scene-enter';
+        if (state.sessionCursor?.consecutive_failures) {
+          state.sessionCursor.consecutive_failures[qId] = 0;
+        }
+        const totalQ = (state.conceptQuestions && state.conceptQuestions.length) || 1;
+        const hasNextQ = (state.currentQuestionIdx + 1) < totalQ;
+        const updatedM = Number(result.updated_mastery || 0);
+        const isMasteredNow = updatedM >= 0.70 || !!result.is_frontier_advanced;
+        resultCard.className = 'p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/50 text-xs space-y-2 scene-enter';
         resultCard.innerHTML = `
           <div class="font-mono text-emerald-400 font-bold">
-            Transfer Question Solved (+15% Mastery Boost)
+            Transfer Question Solved!
           </div>
           <p class="text-zinc-200">${escapeHtml(result.feedback)}</p>
-          <div class="text-[11px] font-mono text-emerald-300">Chapter Mastery: ${Math.round((result.updated_mastery || 0) * 100)}%</div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span class="text-[11px] font-mono text-emerald-300">Chapter Mastery: ${Math.round(updatedM * 100)}%</span>
+            ${isMasteredNow ? `
+              <button type="button" onclick="navNextChapter()" class="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs transition cursor-pointer">
+                Next Chapter &rarr;
+              </button>
+            ` : (hasNextQ ? `
+              <button type="button" onclick="nextQuestion()" class="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs transition cursor-pointer">
+                Next Question &rarr;
+              </button>
+            ` : '')}
+          </div>
         `;
       } else {
         resultCard.className = 'p-3 rounded-lg bg-amber-950/40 border border-amber-500/50 text-xs space-y-1 scene-enter';
@@ -1621,6 +1683,179 @@ async function submitFollowupAnswer(qId) {
     if (submitBtn) {
       submitBtn.innerText = 'Submit Follow-up Answer';
       submitBtn.disabled = false;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5B. INTERACTIVE STEP-BY-STEP GUIDED SCAFFOLD BUILDER
+// ---------------------------------------------------------------------------
+function renderInteractiveScaffoldBuilder(q, mountId, stepIdx = 0, isResumeBanner = false) {
+  const mountEl = document.getElementById(mountId);
+  const steps = Array.isArray(q?.scaffold_steps) ? q.scaffold_steps : [];
+  if (!mountEl || steps.length === 0) return;
+
+  const safeIdx = Math.max(0, Math.min(stepIdx, steps.length - 1));
+  const step = steps[safeIdx];
+  const uid = mountId.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const pillsHtml = steps.map((s, idx) => {
+    const cls = idx < safeIdx
+      ? 'bg-emerald-500/30 text-emerald-300 border-emerald-500/50'
+      : idx === safeIdx
+        ? 'bg-cyan-500 text-black font-bold border-cyan-400'
+        : 'bg-zinc-900 text-zinc-500 border-zinc-800';
+    return `<span class="px-2 py-0.5 rounded border text-[10px] font-mono ${cls}">Step ${s.step_number}</span>`;
+  }).join('');
+
+  mountEl.className = 'p-3.5 rounded-xl bg-[#11151d] border border-cyan-500/40 space-y-2.5 text-xs scene-enter';
+  mountEl.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-cyan-500/20">
+      <span class="font-mono text-[11px] text-cyan-300 font-bold uppercase tracking-wider">
+        ${isResumeBanner ? 'Stuck? Step-by-Step Guided Builder' : 'Step-by-Step Guided Builder (No Penalty)'}
+      </span>
+      <div class="flex items-center gap-1">${pillsHtml}</div>
+    </div>
+    <p class="text-zinc-100 leading-relaxed whitespace-pre-line font-sans">${escapeHtml(step.prompt || '')}</p>
+    ${step.hint ? `
+      <div id="scaffold-hint-${uid}" class="hidden p-2 rounded bg-black/50 border border-cyan-700/40 text-[11px] text-cyan-300 font-mono">
+        <strong>Hint:</strong> ${escapeHtml(step.hint)}
+      </div>
+    ` : ''}
+    <div class="flex flex-col sm:flex-row gap-2">
+      <input id="scaffold-input-${uid}" type="text" placeholder="Type Step ${step.step_number} answer here..."
+        onkeydown="if(event.key==='Enter'){event.preventDefault();submitScaffoldStep('${escapeHtml(q.id || '')}', ${Number(step.step_number)}, '${escapeHtml(mountId)}', ${safeIdx});}"
+        class="flex-1 bg-[#18181c] border border-cyan-500/30 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-cyan-400 font-mono transition" />
+      <div class="flex items-center gap-1.5">
+        ${step.hint ? `
+          <button type="button" onclick="document.getElementById('scaffold-hint-${uid}')?.classList.toggle('hidden')"
+            class="px-2.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono text-[11px] transition cursor-pointer">
+            Hint
+          </button>
+        ` : ''}
+        <button type="button" id="scaffold-btn-${uid}"
+          onclick="submitScaffoldStep('${escapeHtml(q.id || '')}', ${Number(step.step_number)}, '${escapeHtml(mountId)}', ${safeIdx})"
+          class="px-3.5 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black font-semibold text-xs transition whitespace-nowrap cursor-pointer">
+          Check Step ${step.step_number}/${steps.length}
+        </button>
+      </div>
+    </div>
+    <div id="scaffold-result-${uid}" class="hidden"></div>
+  `;
+}
+
+async function submitScaffoldStep(qId, stepNumber, mountId, stepIdx) {
+  const uid = mountId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const input = document.getElementById(`scaffold-input-${uid}`);
+  const btn = document.getElementById(`scaffold-btn-${uid}`);
+  const resultBox = document.getElementById(`scaffold-result-${uid}`);
+  const ans = input ? input.value.trim() : '';
+  if (!ans) {
+    showToast(`Enter your Step ${stepNumber} answer first.`, 'warning');
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Checking...';
+  }
+  try {
+    const res = await fetch('/api/evaluate-scaffold', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        concept_id: state.activeConcept,
+        question_id: qId,
+        step_number: stepNumber,
+        student_answer: ans,
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      throw new Error(data.message || 'Could not check scaffold step.');
+    }
+
+    const q = (state.conceptQuestions || []).find(item => item.id === qId) || (state.conceptQuestions || [])[state.currentQuestionIdx];
+    const steps = Array.isArray(q?.scaffold_steps) ? q.scaffold_steps : [];
+
+    if (!data.is_correct) {
+      const hintBox = document.getElementById(`scaffold-hint-${uid}`);
+      if (hintBox) hintBox.classList.remove('hidden');
+      if (resultBox) {
+        resultBox.className = 'p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 space-y-1';
+        resultBox.innerHTML = `<div class="font-mono text-amber-300 font-semibold">${escapeHtml(data.feedback || 'Almost! Try using the hint above.')}</div>`;
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = `Check Step ${stepNumber}/${steps.length}`;
+      }
+      return;
+    }
+
+    if (!data.completed_all_steps && stepIdx + 1 < steps.length) {
+      showToast(`Step ${stepNumber} solved! Moving to Step ${stepNumber + 1}.`, 'success');
+      renderInteractiveScaffoldBuilder(q, mountId, stepIdx + 1, false);
+      const nextInput = document.getElementById(`scaffold-input-${uid}`);
+      if (nextInput) nextInput.focus();
+      return;
+    }
+
+    // All scaffold steps completed! Award restorative progress cleanly
+    if (state.sessionCursor?.consecutive_failures) {
+      state.sessionCursor.consecutive_failures[qId] = 0;
+    }
+    const prevMasteredCount = (state.frontier.mastered || []).length;
+    applyImmediateEvalFrontier(data);
+    await fetchSystemStatus();
+    await fetchCurriculum();
+
+    const mountEl = document.getElementById(mountId);
+    const updatedMastery = Number(data.updated_mastery || 0);
+    const isMasteredNow = updatedMastery >= 0.70 || !!data.is_frontier_advanced;
+    const totalQ = (state.conceptQuestions && state.conceptQuestions.length) || 1;
+    const hasNextQ = (state.currentQuestionIdx + 1) < totalQ;
+
+    if (mountEl) {
+      mountEl.className = 'p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/50 space-y-2.5 text-xs scene-enter';
+      mountEl.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-emerald-300 font-bold">
+          <span>Step-by-Step Solution Built! (${steps.length}/${steps.length} Steps Complete)</span>
+          <span>Chapter Mastery: ${Math.round(updatedMastery * 100)}%</span>
+        </div>
+        <p class="text-emerald-100 leading-relaxed">${escapeHtml(data.feedback || 'Great work building the solution step by step!')}</p>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button type="button" onclick="reattemptCurrentQuestion()" class="px-3 py-1.5 rounded-lg bg-[#202026] hover:bg-[#2a2a32] text-zinc-200 border border-codex-border font-mono text-xs transition cursor-pointer">
+            Write Full Answer Yourself
+          </button>
+          ${isMasteredNow ? `
+            <button type="button" onclick="navNextChapter()" class="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-bold text-xs transition cursor-pointer">
+              Chapter Mastered (${Math.round(updatedMastery * 100)}%) &mdash; Next Chapter &rarr;
+            </button>
+          ` : (hasNextQ ? `
+            <button type="button" onclick="nextQuestion()" class="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs transition cursor-pointer">
+              Next Question &rarr;
+            </button>
+          ` : `
+            <button type="button" onclick="restartChapterQuestions()" class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 font-mono text-xs transition cursor-pointer">
+              Practice Chapter Questions Again
+            </button>
+          `)}
+        </div>
+      `;
+    }
+    if ((state.frontier.mastered || []).length > prevMasteredCount) {
+      showToast('Chapter mastered! Next chapter is now unlocked.', 'success');
+    } else {
+      showToast('All guided steps solved!', 'success');
+    }
+  } catch (err) {
+    console.error('Error evaluating scaffold step:', err);
+    if (resultBox) {
+      resultBox.className = 'p-2 rounded bg-rose-950/40 border border-rose-500/40 text-xs text-rose-300';
+      resultBox.innerText = err.message || 'Could not evaluate step.';
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = `Check Step ${stepNumber}`;
     }
   }
 }
@@ -1860,7 +2095,10 @@ async function submitLessonAnswer() {
       } else {
         // WRONG OR PARTIAL ANSWER:
         const wrongCount = Number(result.wrong_attempts ?? state.sessionCursor?.consecutive_failures?.[q.id] ?? 1);
-        const isGuidedRecovery = wrongCount > 3;
+        const scaffoldSteps = (Array.isArray(result.scaffold_steps) && result.scaffold_steps.length > 0)
+          ? result.scaffold_steps
+          : (Array.isArray(q.scaffold_steps) ? q.scaffold_steps : []);
+        const isGuidedRecovery = wrongCount >= 3;
 
         if (wrongCount >= 2) {
           const hBox = document.getElementById('question-hint-box');
@@ -1868,6 +2106,10 @@ async function submitLessonAnswer() {
           const hBtn = document.getElementById('btn-show-hint');
           if (hBtn) hBtn.innerText = 'Hide Hint';
         }
+
+        // Hide the resume banner while active feedback card handles scaffolding cleanly
+        const resumeScaffoldBox = document.getElementById('question-scaffold-resume-box');
+        if (resumeScaffoldBox) resumeScaffoldBox.classList.add('hidden');
 
         // 1. Load dedicated Remedial Explainer Video
         if (window.videoEngine) {
@@ -1877,27 +2119,25 @@ async function submitLessonAnswer() {
         }
 
         const attemptStatusBadge = isGuidedRecovery
-          ? `Guided Breakthrough Mode (Attempt #${wrongCount})`
-          : wrongCount === 3
-            ? 'Final Independent Try Before Walkthrough (3/3)'
-            : wrongCount === 2
-              ? 'Extra Hint Unlocked (Try 2/3)'
-              : 'Watch Remedial Video Above';
+          ? `Guided Walkthrough Unlocked (Try #${wrongCount})`
+          : wrongCount === 2
+            ? 'Step-by-Step Builder Unlocked (Try 2)'
+            : 'Watch Remedial Video Above';
 
         const guidedRecoveryBanner = isGuidedRecovery ? `
           <div class="p-3.5 rounded-xl bg-purple-950/40 border border-purple-500/50 space-y-2.5 scene-enter">
             <div class="flex items-center justify-between font-mono text-[11px] text-purple-300 font-bold">
               <span>Guided Recovery Activated (3+ Wrong Attempts)</span>
-              <span class="text-[10px] text-purple-400">Worked Walkthrough</span>
+              <span class="text-[10px] text-purple-400">Your earlier progress is protected</span>
             </div>
             <p class="text-xs text-purple-100 leading-relaxed">
-              You've attempted this question ${wrongCount} times. Study the worked solution below, step through how Python executes it in the Live Tracer, or practice writing the verified logic directly to lock in mastery.
+              No worries — your mastery won't drop to zero! Walk through the interactive Step-by-Step Guided Builder below (with zero penalty), try the Live Tracer, or practice the worked solution.
             </p>
             <div class="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
               ${canonicalText ? `
                 <button type="button" onclick="applyGuidedPracticeAnswer(this)" data-answer="${escapeHtml(canonicalText)}"
                   class="px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-black font-semibold transition cursor-pointer">
-                  Practice Guided Solution
+                  Fill Worked Example
                 </button>
               ` : ''}
               <button type="button" onclick="openConceptInLiveTracer('${escapeHtml(state.activeConcept)}')"
@@ -1906,7 +2146,7 @@ async function submitLessonAnswer() {
               </button>
               <button type="button" onclick="skipPastGuidedQuestion('${escapeHtml(q.id || '')}')"
                 class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition cursor-pointer">
-                Move On For Now &rarr;
+                ${hasNextQ ? 'Move to Next Question &rarr;' : 'Review Chapter from Q1 &rarr;'}
               </button>
             </div>
           </div>
@@ -1929,6 +2169,8 @@ async function submitLessonAnswer() {
           </div>
 
           ${guidedRecoveryBanner}
+
+          ${(wrongCount >= 2 && scaffoldSteps.length > 0) ? `<div id="feedback-scaffold-builder"></div>` : ''}
 
           <!-- Diagnosed Misconception / Gap -->
           <div class="p-3 rounded-lg bg-[#201914] border border-amber-500/30 text-xs space-y-1">
@@ -2041,7 +2283,10 @@ async function submitLessonAnswer() {
           </div>
         `;
 
-        // Initialize memory stepper display for this question
+        // Initialize memory stepper & interactive scaffold builder (on 2+ misses)
+        if (wrongCount >= 2 && scaffoldSteps.length > 0) {
+          renderInteractiveScaffoldBuilder({ ...q, scaffold_steps: scaffoldSteps }, 'feedback-scaffold-builder', 0, false);
+        }
         renderMemoryStep(q.id, 0);
       }
     }
