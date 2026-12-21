@@ -4,14 +4,42 @@ Persistent SQLite storage engine for Student Profiles, Concept Mastery,
 Assessment Audit Logs, and Session Progress Cursors.
 Guarantees ACID transactions, zero data loss, and seamless cross-session resumption.
 """
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Generator
+from typing import Dict, List, Optional, Any, Generator, Tuple
 
 from app.models.student import StudentProfile, ConceptMastery, AssessmentLog
+
+
+def hash_password(password: str, salt_hex: Optional[str] = None) -> str:
+    """Hash a password using stdlib scrypt with a per-user random salt."""
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    n, r, p = 2**14, 8, 1
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=32)
+    return f"scrypt${n}${r}${p}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: Optional[str]) -> bool:
+    """Constant-time password check against a stored scrypt hash."""
+    if not password or not stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
+        salt = bytes.fromhex(parts[4])
+        expected = bytes.fromhex(parts[5])
+        actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected))
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
 
 
 class StudentRepository:
@@ -99,6 +127,20 @@ class StudentRepository:
             CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_provider ON chunk_embeddings(provider_name);
             """)
 
+            # Safe schema migration for unique username/USN + password authentication
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(student_profiles)").fetchall()
+            }
+            if "username" not in cols:
+                conn.execute("ALTER TABLE student_profiles ADD COLUMN username TEXT;")
+            if "password_hash" not in cols:
+                conn.execute("ALTER TABLE student_profiles ADD COLUMN password_hash TEXT;")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_username "
+                "ON student_profiles(lower(username)) WHERE username IS NOT NULL;"
+            )
+
     def save_profile(self, profile: StudentProfile) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._get_connection() as conn:
@@ -159,6 +201,66 @@ class StudentRepository:
             if profile.name.strip().casefold() == needle:
                 return profile
         return None
+
+    def get_auth_record_by_username(self, username: str) -> Optional[Tuple[StudentProfile, str, Optional[str]]]:
+        """Return (profile, canonical_username, password_hash) for a case-insensitive username/USN."""
+        needle = username.strip().casefold()
+        if not needle:
+            return None
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM student_profiles WHERE lower(username) = ?", (needle,)
+            ).fetchone()
+            if not row:
+                return None
+            profile = StudentProfile(
+                student_id=row["student_id"],
+                name=row["name"],
+                target_goal=row["target_goal"],
+                explanation_preference=row["explanation_preference"],
+                pace_rate=row["pace_rate"],
+            )
+            return profile, row["username"] or needle, row["password_hash"]
+
+    def get_username_for_student(self, student_id: str) -> Optional[str]:
+        """Return the stored username/USN for a student ID, if registered with credentials."""
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT username FROM student_profiles WHERE student_id = ?", (student_id,)
+            ).fetchone()
+            return row["username"] if row and row["username"] else None
+
+    def has_password(self, student_id: str) -> bool:
+        """Check whether a student account is protected by a password hash."""
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT password_hash FROM student_profiles WHERE student_id = ?", (student_id,)
+            ).fetchone()
+            return bool(row and row["password_hash"])
+
+    def register_profile_with_credentials(
+        self, profile: StudentProfile, username: str, password_hash: str
+    ) -> None:
+        """Atomically create a new student profile with a unique username/USN and scrypt password hash."""
+        now = datetime.now(timezone.utc).isoformat()
+        clean_user = username.strip().casefold()
+        with self._get_connection() as conn:
+            conn.execute("""
+            INSERT INTO student_profiles (
+                student_id, name, target_goal, explanation_preference, pace_rate,
+                created_at, updated_at, username, password_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                profile.student_id,
+                profile.name,
+                profile.target_goal,
+                profile.explanation_preference,
+                profile.pace_rate,
+                now,
+                now,
+                clean_user,
+                password_hash,
+            ))
 
     def save_mastery(self, student_id: str, mastery: ConceptMastery) -> None:
         last_prac = mastery.last_practiced.isoformat() if mastery.last_practiced else None

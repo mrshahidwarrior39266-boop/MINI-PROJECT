@@ -100,25 +100,74 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', () => updateNavPillIndicator(state.activeView || 'home', true));
 });
 
+let currentAuthMode = 'login';
+
+function setAuthMode(mode) {
+  currentAuthMode = mode === 'register' ? 'register' : 'login';
+  const isReg = currentAuthMode === 'register';
+  const loginTab = document.getElementById('auth-tab-login');
+  const regTab = document.getElementById('auth-tab-register');
+  const nameGroup = document.getElementById('auth-fullname-group');
+  const pwHint = document.getElementById('auth-password-hint');
+  const pwInput = document.getElementById('auth-password-input');
+  const submitBtn = document.getElementById('name-gate-submit');
+  const switchHint = document.getElementById('auth-switch-hint');
+  const errEl = document.getElementById('name-gate-error');
+
+  if (errEl) errEl.classList.add('hidden');
+  if (loginTab) {
+    loginTab.className = isReg
+      ? 'py-1.5 rounded-md text-codex-secondary hover:text-white transition cursor-pointer'
+      : 'py-1.5 rounded-md bg-white text-black font-semibold transition cursor-pointer';
+  }
+  if (regTab) {
+    regTab.className = isReg
+      ? 'py-1.5 rounded-md bg-white text-black font-semibold transition cursor-pointer'
+      : 'py-1.5 rounded-md text-codex-secondary hover:text-white transition cursor-pointer';
+  }
+  if (nameGroup) nameGroup.classList.toggle('hidden', !isReg);
+  if (pwHint) pwHint.classList.toggle('hidden', !isReg);
+  if (pwInput) pwInput.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+  if (submitBtn) submitBtn.innerText = isReg ? 'Create Account & Start' : 'Sign In';
+  if (switchHint) {
+    switchHint.innerHTML = isReg
+      ? 'Already have an account? <button type="button" onclick="setAuthMode(\'login\')" class="text-cyan-400 hover:underline cursor-pointer">Sign In</button>'
+      : 'New here? <button type="button" onclick="setAuthMode(\'register\')" class="text-cyan-400 hover:underline cursor-pointer">Create an account</button>';
+  }
+  const focusEl = isReg
+    ? document.getElementById('auth-fullname-input')
+    : document.getElementById('auth-username-input');
+  if (focusEl) focusEl.focus();
+}
+
+function toggleAuthPasswordVisibility(btnEl) {
+  const pwInput = document.getElementById('auth-password-input');
+  if (!pwInput) return;
+  const showing = pwInput.type === 'text';
+  pwInput.type = showing ? 'password' : 'text';
+  if (btnEl) btnEl.innerText = showing ? 'Show' : 'Hide';
+}
+
 function initNameGate() {
-  const input = document.getElementById('name-gate-input');
-  if (!input) {
+  const usernameInput = document.getElementById('auth-username-input');
+  if (!usernameInput) {
     // Keep the app usable if an older cached HTML shell is served.
     initializeApp();
     return;
   }
-  input.focus();
+  setAuthMode('login');
 }
 
-function snapshotStorageKey(name) {
-  const norm = String(name || state.activeStudent?.name || '').trim().toLowerCase();
+function snapshotStorageKey(identifier) {
+  const idVal = identifier || state.activeStudent?.username || state.activeStudent?.student_id || '';
+  const norm = String(idVal).trim().toLowerCase();
   if (!norm) return null;
-  return `archalearn_snapshot_${norm.replace(/[^a-z0-9]+/g, '_')}`;
+  return `archalearn_snapshot_u_${norm.replace(/[^a-z0-9_.-]+/g, '_')}`;
 }
 
-function loadClientSnapshot(name) {
+function loadClientSnapshot(identifier) {
   try {
-    const key = snapshotStorageKey(name);
+    const key = snapshotStorageKey(identifier);
     if (!key) return null;
     const raw = localStorage.getItem(key);
     if (!raw) return null;
@@ -131,7 +180,7 @@ function loadClientSnapshot(name) {
 
 function saveClientSnapshot() {
   try {
-    const key = snapshotStorageKey(state.activeStudent?.name);
+    const key = snapshotStorageKey(state.activeStudent?.username || state.activeStudent?.student_id);
     if (!key || !Array.isArray(state.curriculum) || state.curriculum.length === 0) return;
     const masteryMap = {};
     let totalAttempts = 0;
@@ -160,9 +209,9 @@ function saveClientSnapshot() {
   }
 }
 
-function clearClientSnapshot(name) {
+function clearClientSnapshot(identifier) {
   try {
-    const key = snapshotStorageKey(name);
+    const key = snapshotStorageKey(identifier);
     if (key) localStorage.removeItem(key);
   } catch (e) {}
 }
@@ -194,55 +243,87 @@ function applyImmediateEvalFrontier(result) {
   }
 }
 
-async function submitNameGate() {
-  const input = document.getElementById('name-gate-input');
+async function submitAuthGate() {
+  const isReg = currentAuthMode === 'register';
+  const fullNameEl = document.getElementById('auth-fullname-input');
+  const usernameEl = document.getElementById('auth-username-input');
+  const passwordEl = document.getElementById('auth-password-input');
   const error = document.getElementById('name-gate-error');
   const button = document.getElementById('name-gate-submit');
-  const name = input ? input.value.trim() : '';
 
-  const showError = (message) => {
+  const fullName = fullNameEl ? fullNameEl.value.trim() : '';
+  const username = usernameEl ? usernameEl.value.trim() : '';
+  const password = passwordEl ? passwordEl.value : '';
+
+  const showError = (message, focusEl) => {
     if (error) {
       error.innerText = message;
       error.classList.remove('hidden');
     }
-    if (input) input.focus();
+    if (focusEl) focusEl.focus();
   };
 
-  if (!name) {
-    showError('Please enter your name.');
+  if (isReg && !fullName) {
+    showError('Please enter your full name (used on your Official Certificate).', fullNameEl);
     return;
   }
+  if (!username) {
+    showError('Please enter your Username / USN.', usernameEl);
+    return;
+  }
+  if (isReg && !/^[A-Za-z0-9_.-]{3,40}$/.test(username)) {
+    showError('Username / USN must be 3–40 characters (letters, numbers, _, ., -).', usernameEl);
+    return;
+  }
+  if (!password) {
+    showError('Please enter your password.', passwordEl);
+    return;
+  }
+  if (isReg && password.length < 6) {
+    showError('Password must be at least 6 characters long.', passwordEl);
+    return;
+  }
+
   if (error) error.classList.add('hidden');
   if (button) {
     button.disabled = true;
-    button.innerText = 'Checking...';
+    button.innerText = isReg ? 'Creating Account...' : 'Signing In...';
   }
 
   try {
-    const clientSnapshot = loadClientSnapshot(name);
-    const res = await fetch('/api/students/identify', {
+    const endpoint = isReg ? '/api/auth/register' : '/api/auth/login';
+    const payload = isReg
+      ? { full_name: fullName, username, password }
+      : { username, password, client_snapshot: loadClientSnapshot(username) };
+
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, client_snapshot: clientSnapshot })
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-      throw new Error(data.message || 'Could not start or resume that learner.');
+      throw new Error(data.message || (isReg ? 'Could not create account.' : 'Could not sign in.'));
     }
 
+    if (passwordEl) passwordEl.value = '';
     hideModal('nameGateModal');
     await initializeApp();
     if (!data.created && data.recall_challenge) {
       maybeShowRecallModal(data.recall_challenge);
     }
   } catch (err) {
-    showError(err.message || 'Could not start or resume that learner.');
+    showError(err.message || (isReg ? 'Could not create account.' : 'Could not sign in.'));
   } finally {
     if (button) {
       button.disabled = false;
-      button.innerText = 'Start / Resume';
+      button.innerText = isReg ? 'Create Account & Start' : 'Sign In';
     }
   }
+}
+
+async function submitNameGate() {
+  return submitAuthGate();
 }
 
 async function initializeApp() {
@@ -411,7 +492,7 @@ async function resetStudentProgress() {
     });
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.message || 'Reset failed.');
-    clearClientSnapshot(state.activeStudent?.name);
+    clearClientSnapshot(state.activeStudent?.username || state.activeStudent?.student_id);
     state.sessionCursor = { question_indexes: {}, consecutive_failures: {}, last_active_concept: null };
     hideModal('studentModal');
     await fetchSystemStatus();
@@ -466,11 +547,11 @@ async function fetchCurriculum() {
 
     // Rehydrate cold serverless instances if local snapshot has strictly newer progress
     const serverAttempts = state.curriculum.reduce((sum, c) => sum + Number(c.attempts_count || 0), 0);
-    const localSnap = loadClientSnapshot(state.activeStudent?.name);
+    const localSnap = loadClientSnapshot(state.activeStudent?.username || state.activeStudent?.student_id);
     const localAttempts = localSnap && localSnap.mastery_map
       ? Object.values(localSnap.mastery_map).reduce((sum, e) => sum + Number(e?.attempts_count || 0), 0)
       : 0;
-    if (!state._syncInFlight && localAttempts > serverAttempts && state.activeStudent?.name) {
+    if (!state._syncInFlight && localAttempts > serverAttempts && (state.activeStudent?.username || state.activeStudent?.student_id)) {
       state._syncInFlight = true;
       try {
         const syncRes = await fetch('/api/students/sync', {
@@ -3314,12 +3395,16 @@ async function openStudentModal() {
   const qNum = Math.min(qTotal, (state.currentQuestionIdx || 0) + 1);
 
   // Show ONLY the current signed-in learner's status (no directory listing other students)
+  const handleHtml = student.username
+    ? `<div class="text-[11px] font-mono text-cyan-300">ID / USN: ${escapeHtml(student.username)}</div>`
+    : '';
   list.innerHTML = `
     <div class="p-3 rounded-xl border border-cyan-500/40 bg-cyan-950/15 space-y-2">
-      <div class="flex items-center justify-between">
-        <span class="text-sm font-semibold text-white">${escapeHtml(student.name || 'Student')}</span>
-        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">ACTIVE SESSION</span>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-semibold text-white truncate">${escapeHtml(student.name || 'Student')}</span>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">ACTIVE SESSION</span>
       </div>
+      ${handleHtml}
       <div class="text-[11px] text-codex-secondary">${escapeHtml(student.target_goal || 'Master Python from fundamentals')}</div>
       <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-cyan-500/20 text-[11px] font-mono">
         <div class="p-2 rounded bg-black/30">
@@ -3334,19 +3419,26 @@ async function openStudentModal() {
     </div>
     <button type="button" onclick="switchAccountViaNameGate()"
       class="w-full py-1.5 rounded-lg bg-[#202026] hover:bg-[#2a2a32] text-zinc-200 border border-codex-border text-xs font-mono transition cursor-pointer">
-      ⇄ Switch Learner Account
+      ⇄ Sign Out / Switch Account
     </button>
   `;
 }
 
-function switchAccountViaNameGate() {
+async function switchAccountViaNameGate() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  } catch (e) {}
   hideModal('studentModal');
-  const input = document.getElementById('name-gate-input');
+  const fullNameInput = document.getElementById('auth-fullname-input');
+  const usernameInput = document.getElementById('auth-username-input');
+  const passwordInput = document.getElementById('auth-password-input');
   const err = document.getElementById('name-gate-error');
   if (err) err.classList.add('hidden');
-  if (input) input.value = '';
+  if (fullNameInput) fullNameInput.value = '';
+  if (usernameInput) usernameInput.value = '';
+  if (passwordInput) passwordInput.value = '';
   showModal('nameGateModal');
-  if (input) input.focus();
+  setAuthMode('login');
 }
 
 function applyGuidedPracticeAnswer(btnEl) {

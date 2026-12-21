@@ -815,26 +815,74 @@
 
   </div>
 
-  <!-- Name Gate: shown on every open/refresh. A new name starts at 0%; an existing name resumes. -->
+  <!-- Auth Gate: Unique Username / USN + Password (Full Name is used on the Official Certificate). -->
   <div id="nameGateModal" class="fixed inset-0 bg-codex-base z-[100] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
-    <form onsubmit="event.preventDefault(); submitNameGate();" class="bg-codex-card border border-codex-border rounded-xl max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+    <form onsubmit="event.preventDefault(); submitAuthGate();" class="bg-codex-card border border-codex-border rounded-xl max-w-md w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl">
       <div class="space-y-1">
         <h2 id="name-gate-title" class="text-lg font-semibold text-white">Welcome to ArchaLearn</h2>
         <p class="text-xs text-codex-secondary leading-relaxed">
-          Enter your name to continue. A new name starts at 0%; an existing name resumes its saved mastery.
+          Sign in with your unique Username / USN and password so learners with the same name never collide.
         </p>
       </div>
-      <div class="space-y-1.5">
-        <label for="name-gate-input" class="block text-[11px] font-mono text-codex-secondary">Your name</label>
-        <input id="name-gate-input" name="name" type="text" maxlength="80" autocomplete="off"
-          placeholder="e.g. Ada Lovelace"
+
+      <!-- Mode Switch Tabs -->
+      <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#18181c] border border-codex-border text-xs font-mono">
+        <button id="auth-tab-login" type="button" onclick="setAuthMode('login')"
+          class="py-1.5 rounded-md bg-white text-black font-semibold transition cursor-pointer">
+          Sign In
+        </button>
+        <button id="auth-tab-register" type="button" onclick="setAuthMode('register')"
+          class="py-1.5 rounded-md text-codex-secondary hover:text-white transition cursor-pointer">
+          Create Account
+        </button>
+      </div>
+
+      <!-- Full Name (Create Account only — shown on Official Certificate) -->
+      <div id="auth-fullname-group" class="hidden space-y-1.5">
+        <label for="auth-fullname-input" class="block text-[11px] font-mono text-codex-secondary">
+          Full Name <span class="text-codex-muted">(appears on your Official Certificate)</span>
+        </label>
+        <input id="auth-fullname-input" name="full_name" type="text" maxlength="80" autocomplete="name"
+          placeholder="e.g. Shahid Ahmed"
           class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
       </div>
+
+      <!-- Username / USN -->
+      <div class="space-y-1.5">
+        <label for="auth-username-input" class="block text-[11px] font-mono text-codex-secondary">
+          Username / USN <span class="text-codex-muted">(unique, e.g. 2AV23CS001)</span>
+        </label>
+        <input id="auth-username-input" name="username" type="text" maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"
+          placeholder="e.g. 2AV23CS001 or shahid_01"
+          class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
+      </div>
+
+      <!-- Password -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label for="auth-password-input" class="block text-[11px] font-mono text-codex-secondary">
+            Password <span id="auth-password-hint" class="text-codex-muted hidden">(min 6 characters)</span>
+          </label>
+          <button type="button" onclick="toggleAuthPasswordVisibility(this)" class="text-[10px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer">
+            Show
+          </button>
+        </div>
+        <input id="auth-password-input" name="password" type="password" maxlength="128" autocomplete="current-password"
+          placeholder="Enter your password"
+          class="w-full bg-[#18181c] border border-codex-border rounded-lg px-3 py-2 text-sm text-codex-text placeholder-codex-muted focus:border-codex-borderFocus">
+      </div>
+
       <p id="name-gate-error" class="hidden text-xs text-rose-400" role="alert"></p>
+
       <button id="name-gate-submit" type="submit"
-        class="w-full py-2.5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition disabled:opacity-60 disabled:cursor-wait">
-        Start / Resume
+        class="w-full py-2.5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition disabled:opacity-60 disabled:cursor-wait cursor-pointer">
+        Sign In
       </button>
+
+      <p id="auth-switch-hint" class="text-center text-[11px] text-codex-muted">
+        New here?
+        <button type="button" onclick="setAuthMode('register')" class="text-cyan-400 hover:underline cursor-pointer">Create an account</button>
+      </p>
     </form>
   </div>
 

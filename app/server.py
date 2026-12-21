@@ -4,7 +4,9 @@ High-performance, threaded HTTP and REST API server connecting the Codex-inspire
 frontend to the complete Intelligent Tutoring System backend services across all 4 Milestones.
 """
 import ast
+import base64
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -25,7 +27,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from app.models.student import StudentProfile, ConceptMastery
 from app.models.evaluator import LLMEvaluationRequest
 from app.services.tutor_coordinator import TutorCoordinator
-from app.services.student_repository import StudentRepository
+from app.services.student_repository import StudentRepository, hash_password, verify_password
 from app.services.concept_graph import ConceptGraphService
 from app.services.question_service import QuestionService
 from app.services.spaced_repetition import SpacedRepetitionEngine
@@ -60,6 +62,37 @@ if os.environ.get("VERCEL") or not os.access(DATA_DIR, os.W_OK):
 else:
     DB_FILE = DATA_DIR / "tutor_records.db"
 SYNTHESIS_FILE = DATA_DIR / "synthesis_challenges.json"
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,40}$")
+_SESSION_SECRET = (
+    os.environ.get("ARCHALEARN_SESSION_SECRET")
+    or os.environ.get("VERCEL_PROJECT_ID")
+    or "archalearn-local-dev-session-secret-v1"
+).encode("utf-8")
+
+
+def sign_session_token(student_id: str) -> str:
+    """Create an HMAC-SHA256 signed session cookie token verifiable across serverless instances."""
+    sid_b64 = base64.urlsafe_b64encode(student_id.encode("utf-8")).decode("ascii").rstrip("=")
+    sig = hmac.new(_SESSION_SECRET, sid_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    return f"s1.{sid_b64}.{sig}"
+
+
+def verify_session_token(token: Optional[str]) -> Optional[str]:
+    """Return student_id if token has a valid HMAC-SHA256 signature, else None."""
+    if not token or not token.startswith("s1."):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    sid_b64, sig = parts[1], parts[2]
+    expected = hmac.new(_SESSION_SECRET, sid_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        pad = "=" * (-len(sid_b64) % 4)
+        return base64.urlsafe_b64decode(sid_b64 + pad).decode("utf-8")
+    except Exception:
+        return None
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -144,8 +177,10 @@ class TutorServerState:
     ) -> Tuple[StudentProfile, TutorCoordinator, Any]:
         """Resolve the (profile, coordinator, student_service) bound to a browser session cookie."""
         with self._lock:
-            if session_token and session_token in self.session_profiles:
-                sid = self.session_profiles[session_token]
+            sid = None
+            if session_token:
+                sid = self.session_profiles.get(session_token) or verify_session_token(session_token)
+            if sid:
                 if sid == self.active_profile.student_id:
                     self._sync_coordinator_from_repo(self.active_profile, self.coordinator)
                     return self.active_profile, self.coordinator, self.student_service
@@ -261,10 +296,14 @@ class TutorServerState:
     def identify_student(
         self, name: str, session_token: Optional[str] = None
     ) -> tuple[StudentProfile, bool]:
-        """Resume a profile by name, or create a fresh zero-progress profile."""
+        """Resume a legacy (passwordless) profile by name, or create a fresh zero-progress profile."""
         normalized = " ".join(name.split())
         existing = self.repository.find_profile_by_name(normalized)
         if existing:
+            if self.repository.has_password(existing.student_id):
+                raise PermissionError(
+                    "This learner name is protected by a password. Please sign in with your Username / USN and Password."
+                )
             return self._activate_profile(existing, session_token=session_token), False
 
         profile = StudentProfile(
@@ -276,6 +315,53 @@ class TutorServerState:
         )
         self.repository.save_profile(profile)
         return self._activate_profile(profile, session_token=session_token), True
+
+    def register_student(
+        self, full_name: str, username: str, password: str, session_token: Optional[str] = None
+    ) -> tuple[StudentProfile, str]:
+        """Create a new unique account using Full Name (for certificates), Username/USN, and salted scrypt password."""
+        clean_name = " ".join(full_name.split())
+        clean_user = username.strip().casefold()
+        with self._lock:
+            existing = self.repository.get_auth_record_by_username(clean_user)
+            if existing is not None:
+                raise FileExistsError("That Username / USN is already registered. Please switch to Sign In.")
+            profile = StudentProfile(
+                student_id=self._new_student_id(clean_user),
+                name=clean_name,
+                target_goal="Master Python from fundamentals",
+                explanation_preference="analogy_heavy",
+                pace_rate=1.0,
+            )
+            pw_hash = hash_password(password)
+            self.repository.register_profile_with_credentials(profile, clean_user, pw_hash)
+            tok = session_token or sign_session_token(profile.student_id)
+            self._activate_profile(profile, session_token=tok)
+            return profile, clean_user
+
+    def login_student(
+        self, username: str, password: str, session_token: Optional[str] = None
+    ) -> tuple[StudentProfile, str]:
+        """Authenticate an existing learner by unique Username/USN and password."""
+        clean_user = username.strip().casefold()
+        with self._lock:
+            auth_rec = self.repository.get_auth_record_by_username(clean_user)
+            if auth_rec is None:
+                raise PermissionError("Invalid Username / USN or password.")
+            profile, canonical_user, stored_hash = auth_rec
+            if not verify_password(password, stored_hash):
+                raise PermissionError("Invalid Username / USN or password.")
+            tok = session_token or sign_session_token(profile.student_id)
+            self._activate_profile(profile, session_token=tok)
+            return profile, canonical_user
+
+    def serialize_student(self, profile: StudentProfile) -> Dict[str, Any]:
+        """Return safe public learner fields including username/USN (never password_hash)."""
+        data = profile.model_dump()
+        username = self.repository.get_username_for_student(profile.student_id)
+        if username:
+            data["username"] = username
+        return data
 
     def reset_current_student(self, session_token: Optional[str] = None) -> StudentProfile:
         with self._lock:
@@ -443,7 +529,13 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
         # Concise logging
         sys.stderr.write(f"[{time.strftime('%H:%M:%S')}] {args[0]} {args[1]} -> {args[2]}\n")
 
-    def _send_json(self, data: Any, status: int = 200, set_cookie_token: Optional[str] = None):
+    def _send_json(
+        self,
+        data: Any,
+        status: int = 200,
+        set_cookie_token: Optional[str] = None,
+        clear_cookie: bool = False,
+    ):
         try:
             body = json.dumps(data, default=str).encode("utf-8")
             self.send_response(status)
@@ -452,10 +544,15 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            if set_cookie_token:
+            if clear_cookie:
                 self.send_header(
                     "Set-Cookie",
-                    f"archalearn_sid={set_cookie_token}; Path=/; HttpOnly; SameSite=Lax",
+                    "archalearn_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                )
+            elif set_cookie_token:
+                self.send_header(
+                    "Set-Cookie",
+                    f"archalearn_sid={set_cookie_token}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax",
                 )
             self.end_headers()
             self.wfile.write(body)
@@ -528,6 +625,7 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                 "active_student": {
                     "student_id": active_profile.student_id,
                     "name": active_profile.name,
+                    "username": STATE.repository.get_username_for_student(active_profile.student_id),
                     "target_goal": active_profile.target_goal,
                 },
                 "evaluator_mode": STATE.evaluator_mode,
@@ -1149,6 +1247,84 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(400, "JSON body must be an object.")
             return
 
+        if path == "/api/auth/register":
+            full_name = body.get("full_name") or body.get("name")
+            username = body.get("username")
+            password = body.get("password")
+            if not isinstance(full_name, str) or not " ".join(full_name.split()):
+                self._send_error_json(400, "Please enter your full name (used on your certificate).")
+                return
+            full_name = " ".join(full_name.split())
+            if len(full_name) > 80:
+                self._send_error_json(400, "Full name is too long (max 80 characters).")
+                return
+            if not isinstance(username, str) or not USERNAME_PATTERN.match(username.strip()):
+                self._send_error_json(400, "Username / USN must be 3–40 characters using only letters, numbers, '_', '.', or '-'.")
+                return
+            if not isinstance(password, str) or len(password) < 6 or len(password) > 128:
+                self._send_error_json(400, "Password must be at least 6 characters long.")
+                return
+            clean_user = username.strip().casefold()
+            try:
+                profile, canonical_user = STATE.register_student(full_name, clean_user, password)
+            except FileExistsError as exc:
+                self._send_error_json(409, str(exc))
+                return
+            except Exception as exc:
+                self._send_error_json(500, f"Could not create account: {exc}")
+                return
+            signed_tok = sign_session_token(profile.student_id)
+            with STATE._lock:
+                STATE.session_profiles[signed_tok] = profile.student_id
+            self._send_json({
+                "success": True,
+                "created": True,
+                "username": canonical_user,
+                "active_student": STATE.serialize_student(profile),
+                "recall_challenge": None,
+            }, set_cookie_token=signed_tok)
+            return
+
+        if path == "/api/auth/login":
+            username = body.get("username")
+            password = body.get("password")
+            if not isinstance(username, str) or not username.strip():
+                self._send_error_json(400, "Please enter your Username / USN.")
+                return
+            if not isinstance(password, str) or not password:
+                self._send_error_json(400, "Please enter your password.")
+                return
+            try:
+                profile, canonical_user = STATE.login_student(username, password)
+                snapshot = body.get("client_snapshot")
+                if os.environ.get("VERCEL") and isinstance(snapshot, dict):
+                    STATE.merge_client_snapshot(profile.student_id, snapshot)
+            except PermissionError as exc:
+                self._send_error_json(401, str(exc))
+                return
+            except Exception as exc:
+                self._send_error_json(500, f"Could not sign in: {exc}")
+                return
+            signed_tok = sign_session_token(profile.student_id)
+            with STATE._lock:
+                STATE.session_profiles[signed_tok] = profile.student_id
+            self._send_json({
+                "success": True,
+                "created": False,
+                "username": canonical_user,
+                "active_student": STATE.serialize_student(profile),
+                "recall_challenge": STATE.get_today_recall_challenge(profile.student_id),
+            }, set_cookie_token=signed_tok)
+            return
+
+        if path == "/api/auth/logout":
+            tok = self._read_session_cookie()
+            if tok:
+                with STATE._lock:
+                    STATE.session_profiles.pop(tok, None)
+            self._send_json({"success": True}, clear_cookie=True)
+            return
+
         if path == "/api/students/identify":
             name = body.get("name")
             if not isinstance(name, str):
@@ -1173,13 +1349,16 @@ class TutorHTTPRequestHandler(BaseHTTPRequestHandler):
                     restored = STATE.merge_client_snapshot(profile.student_id, snapshot)
                     if restored > 0:
                         created = False
+            except PermissionError as exc:
+                self._send_error_json(401, str(exc))
+                return
             except Exception as exc:
                 self._send_error_json(500, f"Could not identify student: {exc}")
                 return
             self._send_json({
                 "success": True,
                 "created": created,
-                "active_student": profile.model_dump(),
+                "active_student": STATE.serialize_student(profile),
                 "recall_challenge": None if created else STATE.get_today_recall_challenge(profile.student_id),
             }, set_cookie_token=new_tok)
             return
